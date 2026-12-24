@@ -434,3 +434,41 @@ def test_harvest_all_terminology_falls_back_to_letters_and_respects_max_offset(
         assert offsets == [0, 2]
     finally:
         conn2.close()
+
+
+class _FakeTerminologyClient:
+    """Serves `direct` rows for an empty search and `letter` rows for the letter "a"."""
+
+    def __init__(self, direct: int, letter: int) -> None:
+        self.totals = {"": direct, "a": letter}
+
+    def search(self, endpoint, params):
+        total = self.totals.get(params["terms"], 0)
+        offset = int(params.get("offset", 0))
+        n = max(0, min(int(params["count"]), total - offset))
+        rows = [
+            [f"{params['terms']}n{offset + i}", "consumer", "E11.9?; I10?", ""]
+            for i in range(n)
+        ]
+        extra_fields = {"synonyms": [["x", "y"]] * n, "icd10cm_codes": ["E11.9?"] * n}
+        return total, [], extra_fields, rows
+
+
+def _harvest_all(monkeypatch, direct: int, letter: int):
+    from scraper.harvester import MedCodeHarvester
+
+    batches = []
+
+    def fake_upsert(conn, records):
+        batches.append(list(records))
+        return len(records)
+
+    monkeypatch.setattr("scraper.harvester.upsert_terminology_records", fake_upsert)
+    harvester = MedCodeHarvester(client=_FakeTerminologyClient(direct, letter))
+    return harvester.harvest_all_terminology(None), batches
+
+
+def test_harvest_all_terminology_letter_fallback_reads_every_page(monkeypatch) -> None:
+    total, batches = _harvest_all(monkeypatch, direct=0, letter=700)
+    assert total == 700
+    assert [len(batch) for batch in batches] == [500, 200]
