@@ -1,0 +1,11 @@
+services:
+  api:
+    build: .
+    container_name: medcode-pipeline-api
+    ports:
+      - "8000:8000"
+    environment:
+      MEDCODE_DB_PATH: /app/data/medical_coding.db
+    volumes:
+      - ./data:/app/data:ro
+    restart: unless-stopped

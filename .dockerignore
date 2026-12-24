@@ -1,0 +1,10 @@
+.venv/
+.git/
+.github/
+data/raw/
+data/*.csv
+data/*.db
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/

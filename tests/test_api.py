@@ -1,0 +1,291 @@
+"""Unit tests for the FastAPI validation, FTS5 search, and FY 2027 API."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.app import app
+from scraper.db import (
+    get_connection,
+    init_db,
+    rebuild_fy2027_fts_index,
+    upsert_fy2027_changes,
+    upsert_fy2027_rules,
+    upsert_icd10_records,
+    upsert_terminology_records,
+)
+
+
+@pytest.fixture()
+def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    db_path = tmp_path / "test_api.db"
+    conn = get_connection(db_path)
+    try:
+        init_db(conn)
+        upsert_icd10_records(
+            conn,
+            [
+                {
+                    "code": "B20",
+                    "description": "Human immunodeficiency virus [HIV] disease",
+                    "category_prefix": "B20",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                }
+            ],
+        )
+        upsert_terminology_records(
+            conn,
+            [
+                {
+                    "primary_name": "HIV positive",
+                    "consumer_name": "HIV positive",
+                    "icd10_codes": "Z21",
+                    "synonyms": "HIV+; HTLV3-pos",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "primary_name": "AIDS",
+                    "consumer_name": "AIDS",
+                    "icd10_codes": "B20",
+                    "synonyms": "HIV / AIDS; auto immune deficiency syndrome",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+            ],
+        )
+        upsert_fy2027_rules(
+            conn,
+            [
+                {
+                    "code": "B20",
+                    "code_nodot": "B20",
+                    "is_billable": 1,
+                    "short_description": "HIV disease",
+                    "long_description": "Human immunodeficiency virus [HIV] disease",
+                    "chapter_desc": "Certain infectious and parasitic diseases (A00-B99)",
+                    "includes": "acquired immune deficiency syndrome [AIDS]",
+                    "inclusion_terms": "",
+                    "excludes1": "asymptomatic HIV infection status (Z21)",
+                    "excludes2": "carrier of infectious disease (Z22.-)",
+                    "code_first": "O98.7-",
+                    "use_additional_code": "code(s) to identify all manifestations",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "Z20",
+                    "code_nodot": "Z20",
+                    "is_billable": 0,
+                    "short_description": "Contact w and exposure to comm dis",
+                    "long_description": "Contact with and (suspected) exposure to communicable diseases",
+                    "chapter_desc": "Factors influencing health status (Z00-Z99)",
+                    "includes": "",
+                    "inclusion_terms": "",
+                    "excludes1": "carrier of infectious disease (Z22.-)",
+                    "excludes2": "",
+                    "code_first": "",
+                    "use_additional_code": "",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "Z20.6",
+                    "code_nodot": "Z206",
+                    "is_billable": 1,
+                    "short_description": "Contact w and exposure to HIV",
+                    "long_description": "Contact with and (suspected) exposure to human immunodeficiency virus [HIV]",
+                    "chapter_desc": "Factors influencing health status (Z00-Z99)",
+                    "includes": "",
+                    "inclusion_terms": "HIV exposure NOS",
+                    "excludes1": "HIV infection status (Z21)",
+                    "excludes2": "",
+                    "code_first": "",
+                    "use_additional_code": "",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "Z21",
+                    "code_nodot": "Z21",
+                    "is_billable": 1,
+                    "short_description": "Asymptomatic HIV infection status",
+                    "long_description": "Asymptomatic human immunodeficiency virus [HIV] infection status",
+                    "chapter_desc": "Factors influencing health status (Z00-Z99)",
+                    "includes": "",
+                    "inclusion_terms": "HIV positive NOS",
+                    "excludes1": "HIV disease (B20)",
+                    "excludes2": "",
+                    "code_first": "",
+                    "use_additional_code": "",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "M67.A",
+                    "code_nodot": "M67A",
+                    "is_billable": 0,
+                    "short_description": "Plantar fasciitis",
+                    "long_description": "Plantar fasciitis",
+                    "chapter_desc": "Diseases of the musculoskeletal system (M00-M99)",
+                    "includes": "",
+                    "inclusion_terms": "",
+                    "excludes1": "Dupuytren (M72.0)",
+                    "excludes2": "",
+                    "code_first": "",
+                    "use_additional_code": "",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "M67.A02",
+                    "code_nodot": "M67A02",
+                    "is_billable": 1,
+                    "short_description": "Plantar fasciitis, left foot",
+                    "long_description": "Plantar fasciitis, left foot",
+                    "chapter_desc": "Diseases of the musculoskeletal system (M00-M99)",
+                    "includes": "",
+                    "inclusion_terms": "",
+                    "excludes1": "Dupuytren (M72.0)",
+                    "excludes2": "",
+                    "code_first": "",
+                    "use_additional_code": "",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+            ],
+        )
+        upsert_fy2027_changes(
+            conn,
+            [
+                {
+                    "code": "M67.A02",
+                    "change_type": "ADDED",
+                    "description": "Plantar fasciitis, left foot",
+                    "section_context": "[Billable] Ch 13: Disorders of synovium and tendon (M65-M67)",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "D69.1",
+                    "change_type": "DELETED",
+                    "description": "Qualitative platelet defects",
+                    "section_context": "[Billable] Ch 3",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "L02.232",
+                    "change_type": "REVISED",
+                    "description": "Carbuncle of back [any part, except buttock and flank]",
+                    "section_context": "[Billable] Ch 12",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+            ],
+        )
+        rebuild_fy2027_fts_index(conn)
+    finally:
+        conn.close()
+
+    monkeypatch.setenv("MEDCODE_DB_PATH", str(db_path))
+    return db_path
+
+
+def test_health_ok_and_degraded(seeded_db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(app)
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["db_exists"] is True
+    assert body["table_counts"]["icd10_fy2027_rules"] == 6
+    assert body["table_counts"]["icd10_fy2027_changes"] == 3
+
+    missing_path = tmp_path / "does_not_exist.db"
+    monkeypatch.setenv("MEDCODE_DB_PATH", str(missing_path))
+    degraded = client.get("/health")
+    assert degraded.status_code == 200
+    assert degraded.json()["status"] == "degraded"
+    assert degraded.json()["db_exists"] is False
+    assert client.get("/v1/icd10/B20").status_code == 503
+
+
+def test_get_icd10_code_billable_header_dotless_and_404(seeded_db: Path) -> None:
+    client = TestClient(app)
+
+    b20 = client.get("/v1/icd10/B20")
+    assert b20.status_code == 200
+    assert b20.json()["is_billable"] is True
+    assert b20.json()["valid"] is True
+    assert "Z21" in b20.json()["excludes1"]
+
+    z20 = client.get("/v1/icd10/Z20")
+    assert z20.status_code == 200
+    assert z20.json()["is_billable"] is False
+
+    z206 = client.get("/v1/icd10/z206")
+    assert z206.status_code == 200
+    assert z206.json()["code"] == "Z20.6"
+    assert z206.json()["is_billable"] is True
+
+    m67 = client.get("/v1/icd10/M67.A02")
+    assert m67.status_code == 200
+    assert m67.json()["fy2027_changes"][0]["change_type"] == "ADDED"
+
+    missing = client.get("/v1/icd10/FAKE1")
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["error"] == "code_not_found"
+
+
+def test_validate_batch_and_size_limit(seeded_db: Path) -> None:
+    client = TestClient(app)
+    resp = client.post(
+        "/v1/icd10/validate-batch",
+        json={"codes": ["B20", "Z20", "Z206", "M67.A02", "FAKE1"]},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 5
+    assert body["valid_count"] == 4
+    assert body["billable_count"] == 3
+
+    by_input = {item["input_code"]: item for item in body["results"]}
+    assert by_input["Z20"]["valid"] is True
+    assert by_input["Z20"]["is_billable"] is False
+    assert "header" in by_input["Z20"]["warning"].lower()
+    assert by_input["Z206"]["normalized_code"] == "Z20.6"
+    assert by_input["Z206"]["is_billable"] is True
+    assert by_input["FAKE1"]["valid"] is False
+
+    too_many = client.post("/v1/icd10/validate-batch", json={"codes": ["B20"] * 501})
+    assert too_many.status_code == 422
+
+
+def test_search_icd10_fts_billable_and_punctuation_safety(seeded_db: Path) -> None:
+    client = TestClient(app)
+
+    all_pf = client.get("/v1/icd10/search?q=plantar+fasciitis&billable_only=false")
+    assert all_pf.status_code == 200
+    assert all_pf.json()["total"] == 2
+    assert {r["code"] for r in all_pf.json()["results"]} == {"M67.A", "M67.A02"}
+
+    billable_pf = client.get("/v1/icd10/search?q=plantar+fasciitis&billable_only=true")
+    assert billable_pf.status_code == 200
+    assert billable_pf.json()["total"] == 1
+    assert billable_pf.json()["results"][0]["code"] == "M67.A02"
+
+    punct = client.get("/v1/icd10/search?q=HIV/AIDS+(test)")
+    assert punct.status_code == 200
+
+
+def test_fy2027_changes_and_terminology_search(seeded_db: Path) -> None:
+    client = TestClient(app)
+
+    added = client.get("/v1/fy2027/changes?change_type=added&prefix=M67")
+    assert added.status_code == 200
+    assert added.json()["total"] == 1
+    assert added.json()["results"][0]["code"] == "M67.A02"
+
+    invalid = client.get("/v1/fy2027/changes?change_type=BOGUS")
+    assert invalid.status_code == 422
+
+    term = client.get("/v1/terminology/search?q=HIV")
+    assert term.status_code == 200
+    assert term.json()["total"] == 2
+    by_name = {r["primary_name"]: r for r in term.json()["results"]}
+    assert by_name["HIV positive"]["mapped_icd10_codes"][0]["code"] == "Z21"
+    assert by_name["HIV positive"]["mapped_icd10_codes"][0]["is_billable"] is True
+    assert by_name["AIDS"]["mapped_icd10_codes"][0]["code"] == "B20"

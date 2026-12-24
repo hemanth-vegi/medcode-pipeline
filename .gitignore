@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.py[cod]
+data/*.db
+data/*.csv
+data/raw/
+.pytest_cache/
