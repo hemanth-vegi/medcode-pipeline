@@ -47,6 +47,7 @@ def test_clean_cell_and_normalize_code_list() -> None:
     assert clean_cell("  HIV   disease \n ") == "HIV disease"
     assert clean_cell(["HIV+", "  HTLV3-pos ", "", None]) == "HIV+; HTLV3-pos"
     assert normalize_code_list("B20, P35.8; b20 , ") == "B20; P35.8"
+    assert normalize_code_list("E11.9?, B20??, Z21 ?") == "E11.9; B20; Z21"
     assert extract_category_prefix("Z20.6") == "Z20"
     assert extract_category_prefix("B20") == "B20"
 
@@ -306,3 +307,130 @@ def test_sqlite_idempotent_upserts_and_csv_exports(tmp_path: Path) -> None:
         )
     finally:
         conn.close()
+
+
+def test_harvest_all_terminology_paginates_strips_qmarks_and_batches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scraper.harvester as harvester_mod
+
+    upsert_calls: list[int] = []
+    real_upsert = harvester_mod.upsert_terminology_records
+
+    def spy_upsert(conn, records):
+        records_list = list(records)
+        upsert_calls.append(len(records_list))
+        return real_upsert(conn, records_list)
+
+    monkeypatch.setattr(harvester_mod, "upsert_terminology_records", spy_upsert)
+
+    mock_client = MagicMock()
+    mock_client.search.side_effect = [
+        (
+            3,
+            ["c1", "c2"],
+            {
+                "icd10cm_codes": ["E11.9?", "I10"],
+                "synonyms": [["adult onset diabetes", "T2DM"], ["high blood pressure"]],
+            },
+            [
+                ["Type 2 diabetes", "Diabetes", "E11.9?", ""],
+                ["Hypertension", "High BP", "", ""],
+            ],
+        ),
+        (
+            3,
+            ["c2", "c3"],
+            {
+                "icd10cm_codes": ["I10", "J45.909??"],
+                "synonyms": [["dup"], ["reactive airway"]],
+            },
+            [
+                ["Hypertension", "High BP", "I10", "dup"],
+                ["Asthma", "Asthma", "J45.909??", ""],
+            ],
+        ),
+    ]
+
+    conn = get_connection(tmp_path / "term_bulk.db")
+    try:
+        init_db(conn)
+        harvester = MedCodeHarvester(client=mock_client)
+        total = harvester.harvest_all_terminology(conn, page_size=2, max_offset=10)
+        assert total == 3
+        # Called once per page rather than row-by-row.
+        assert upsert_calls == [2, 1]
+
+        # Ensure maxList is never mixed with count/offset.
+        for call in mock_client.search.call_args_list:
+            params = call.args[1]
+            assert "maxList" not in params
+            assert params["count"] == 2
+
+        rows = {
+            r["primary_name"]: dict(r)
+            for r in conn.execute("SELECT * FROM medical_terminology").fetchall()
+        }
+        assert set(rows.keys()) == {"Type 2 diabetes", "Hypertension", "Asthma"}
+        assert rows["Type 2 diabetes"]["icd10_codes"] == "E11.9"
+        assert rows["Type 2 diabetes"]["synonyms"] == "adult onset diabetes; T2DM"
+        assert rows["Hypertension"]["icd10_codes"] == "I10"
+        assert rows["Hypertension"]["synonyms"] == "high blood pressure"
+        assert rows["Asthma"]["icd10_codes"] == "J45.909"
+        assert rows["Asthma"]["synonyms"] == "reactive airway"
+    finally:
+        conn.close()
+
+
+def test_harvest_all_terminology_falls_back_to_letters_and_respects_max_offset(
+    tmp_path: Path,
+) -> None:
+    def fake_search(_endpoint, params):
+        term = params["terms"]
+        offset = params["offset"]
+        if term == "":
+            return (0, [], None, [])
+        if term == "a" and offset == 0:
+            return (
+                1,
+                ["c1"],
+                {"icd10cm_codes": ["J45.909?"], "synonyms": [["wheezing"]]},
+                [["Asthma", "Asthma", "J45.909?", ""]],
+            )
+        return (0, [], None, [])
+
+    mock_client = MagicMock()
+    mock_client.search.side_effect = fake_search
+
+    conn = get_connection(tmp_path / "term_fallback.db")
+    try:
+        init_db(conn)
+        harvester = MedCodeHarvester(client=mock_client)
+        total = harvester.harvest_all_terminology(conn, page_size=500, max_offset=1000)
+        assert total == 1
+        terms_called = [call.args[1]["terms"] for call in mock_client.search.call_args_list]
+        assert terms_called[0] == ""
+        assert "a" in terms_called and "z" in terms_called
+        row = conn.execute("SELECT icd10_codes FROM medical_terminology").fetchone()
+        assert row["icd10_codes"] == "J45.909"
+    finally:
+        conn.close()
+
+    # Safety stop at offset >= max_offset.
+    loop_client = MagicMock()
+    loop_client.search.side_effect = lambda _ep, params: (
+        5000,
+        ["c"],
+        {"icd10cm_codes": ["B20"], "synonyms": [[]]},
+        [[f"Cond {params['offset']}-{i}", "C", "B20", ""] for i in range(2)],
+    )
+    conn2 = get_connection(tmp_path / "term_cap.db")
+    try:
+        init_db(conn2)
+        harvester2 = MedCodeHarvester(client=loop_client)
+        upserted = harvester2.harvest_all_terminology(conn2, page_size=2, max_offset=4)
+        assert upserted == 4
+        offsets = [call.args[1]["offset"] for call in loop_client.search.call_args_list]
+        assert offsets == [0, 2]
+    finally:
+        conn2.close()

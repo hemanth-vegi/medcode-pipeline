@@ -3,5 +3,6 @@ __pycache__/
 *.py[cod]
 data/*.db
 data/*.csv
+data/health_report.json
 data/raw/
 .pytest_cache/

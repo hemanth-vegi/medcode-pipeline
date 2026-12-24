@@ -19,6 +19,7 @@ from scraper.db import (
     search_terminology,
     validate_icd10_batch,
 )
+from scraper.quality import run_health_check
 
 _VALID_CHANGE_TYPES = frozenset({"ADDED", "DELETED", "REVISED"})
 
@@ -189,6 +190,14 @@ def health_check() -> HealthResponse:
         db_exists=True,
         table_counts=counts,
     )
+
+
+@app.get("/v1/health/quality", tags=["system"])
+def health_quality(
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Run the automated Data Health & Quality Gate against the active SQLite DB."""
+    return run_health_check(conn, output_path=None)
 
 
 # Register static /v1/icd10/search and /v1/icd10/validate-batch BEFORE /v1/icd10/{code}.

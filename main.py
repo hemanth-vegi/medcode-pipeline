@@ -23,6 +23,8 @@ from scraper.db import (
     rebuild_fy2027_fts_index,
 )
 from scraper.harvester import MedCodeHarvester
+from scraper.hcpcs_bulk import sync_hcpcs
+from scraper.quality import format_health_report_summary, run_health_check
 
 logger = logging.getLogger("medcode_pipeline")
 
@@ -82,9 +84,41 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--sync-terminology",
+        action="store_true",
+        help=(
+            "Harvest 100%% of NLM Medical Terminology via pagination, run "
+            "crosswalk backfill, and export updated CSVs."
+        ),
+    )
+    parser.add_argument(
+        "--sync-hcpcs",
+        action="store_true",
+        help=(
+            "Harvest the full HCPCS Level II catalog (CMS bulk ZIP primary, "
+            "NLM A-V API pagination fallback) and export hcpcs_billing.csv."
+        ),
+    )
+    parser.add_argument(
+        "--health-check",
+        action="store_true",
+        help=(
+            "Run the automated Data Health & Quality Gate, write "
+            "health_report.json, and print a summary report."
+        ),
+    )
+    parser.add_argument(
+        "--sync-all",
+        action="store_true",
+        help=(
+            "Run FY 2027 sync + full terminology + full HCPCS + CSV exports "
+            "+ Data Health Check."
+        ),
+    )
+    parser.add_argument(
         "--force-download",
         action="store_true",
-        help="Re-download cached CDC FY 2027 ZIP archives.",
+        help="Re-download cached CDC FY 2027 and CMS HCPCS ZIP archives.",
     )
     parser.add_argument(
         "--build-index",
@@ -137,41 +171,73 @@ def main(argv: list[str] | None = None) -> int:
     conn = get_connection(args.db_path)
     try:
         init_db(conn)
-        if args.build_index and not args.sync_fy2027:
+        run_fy2027 = bool(args.sync_fy2027 or args.sync_all)
+        run_term = bool(args.sync_terminology or args.sync_all)
+        run_hcpcs = bool(args.sync_hcpcs or args.sync_all)
+        run_quality = bool(args.health_check or args.sync_all)
+        has_targeted_mode = bool(
+            run_fy2027 or run_term or run_hcpcs or run_quality or args.build_index
+        )
+
+        if args.build_index and not (run_fy2027 or run_term or run_hcpcs or run_quality):
             indexed = rebuild_fy2027_fts_index(conn)
             logger.info("Rebuilt SQLite FTS5 index (%d rows).", indexed)
             return 0
 
         harvester = MedCodeHarvester()
-        harvester.run(
-            conn,
-            icd_terms=args.icd_terms,
-            hcpcs_terms=args.hcpcs_terms,
-            term_queries=args.term_queries,
-            max_list=args.max_list,
-        )
 
-        if args.sync_fy2027:
+        # Default Phase 1 seed harvest runs when no targeted Sprint 1 mode is requested.
+        if not has_targeted_mode or (args.sync_fy2027 and not args.sync_all):
+            harvester.run(
+                conn,
+                icd_terms=args.icd_terms,
+                hcpcs_terms=args.hcpcs_terms,
+                term_queries=args.term_queries,
+                max_list=args.max_list,
+            )
+
+        if run_fy2027:
             sync_fy2027(conn, force_download=args.force_download)
 
-        harvester.backfill_missing_icd10_codes(conn)
+        if run_term:
+            harvester.harvest_all_terminology(conn)
+            harvester.backfill_missing_icd10_codes(conn)
+        elif not has_targeted_mode or (args.sync_fy2027 and not args.sync_all):
+            harvester.backfill_missing_icd10_codes(conn)
+
+        if run_hcpcs:
+            hcpcs_result = sync_hcpcs(conn, force_download=args.force_download)
+            logger.info(
+                "HCPCS sync result: source=%s, parsed=%d, upserted=%d (%s)",
+                hcpcs_result["source"],
+                hcpcs_result["records_parsed"],
+                hcpcs_result["upserted"],
+                hcpcs_result["detail"],
+            )
 
         counts = get_table_counts(conn)
         logger.info("SQLite final row counts: %s", counts)
 
-        include_fy2027 = bool(
-            args.sync_fy2027
-            or counts["icd10_fy2027_rules"] > 0
-            or counts["icd10_fy2027_changes"] > 0
-        )
-        exports = export_all_csvs(
-            conn,
-            output_dir=args.output_dir,
-            include_fy2027=include_fy2027,
-            specialty_prefixes=args.specialty_prefix,
-        )
-        for name, (path, row_count) in exports.items():
-            logger.info("Exported %s (%d rows) -> %s", name, row_count, path)
+        if not has_targeted_mode or run_fy2027 or run_term or run_hcpcs:
+            include_fy2027 = bool(
+                run_fy2027
+                or counts["icd10_fy2027_rules"] > 0
+                or counts["icd10_fy2027_changes"] > 0
+            )
+            exports = export_all_csvs(
+                conn,
+                output_dir=args.output_dir,
+                include_fy2027=include_fy2027,
+                specialty_prefixes=args.specialty_prefix,
+            )
+            for name, (path, row_count) in exports.items():
+                logger.info("Exported %s (%d rows) -> %s", name, row_count, path)
+
+        if run_quality:
+            report_path = args.output_dir / "health_report.json"
+            report = run_health_check(conn, output_path=report_path)
+            logger.info("Wrote data health report -> %s", report_path)
+            print(format_health_report_summary(report))
     finally:
         conn.close()
 

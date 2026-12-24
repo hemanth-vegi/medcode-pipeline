@@ -22,19 +22,23 @@ medcode-pipeline/
 │   └── app.py           # FastAPI validation, FTS5 search, FY 2027 & terminology API
 ├── scraper/
 │   ├── __init__.py
-│   ├── config.py        # API URLs, CDC URLs, headers, rate limits, seeds
+│   ├── config.py        # API URLs, CDC/CMS URLs, headers, rate limits, seeds
 │   ├── db.py            # SQLite schema, indexes, FTS5, upserts, backfill, exports
-│   ├── harvester.py     # Rate-limited NLM HTTP client + harvesters + backfill
+│   ├── harvester.py     # Rate-limited NLM HTTP client + full terminology harvester + backfill
+│   ├── hcpcs_bulk.py    # Full HCPCS Level II bulk harvester (CMS ZIP + NLM A-V fallback)
+│   ├── quality.py       # Automated Data Health & Quality Gate (health_report.json)
 │   └── cdc_fy2027.py    # Official CDC FY 2027 downloader, order/XML/addenda parser
 ├── tests/
 │   ├── test_harvester.py
+│   ├── test_hcpcs_bulk.py
+│   ├── test_quality.py
 │   ├── test_cdc_fy2027.py
 │   └── test_api.py
 ├── .github/workflows/
 │   └── ci.yml           # GitHub Actions CI running pytest -v
 ├── data/
-│   ├── .gitkeep         # Generated medical_coding.db and CSV exports
-│   └── raw/fy2027/      # Cached official CDC FY 2027 ZIPs (gitignored)
+│   ├── .gitkeep         # Generated medical_coding.db, CSV exports, and health_report.json (gitignored)
+│   └── raw/             # Cached CDC FY 2027 and CMS HCPCS ZIPs (gitignored)
 ├── Dockerfile           # Multi-stage python:3.11-slim non-root container
 ├── .dockerignore
 ├── docker-compose.yml   # Mounts ./data:/app/data:ro
@@ -69,6 +73,18 @@ python main.py --sync-fy2027 --force-download --specialty-prefix B20 Z20 M67
 # Phase 2C: Rebuild SQLite B-tree + FTS5 indexes without network calls
 python main.py --build-index
 
+# Sprint 1: Full NLM Medical Terminology (~2,400+ conditions) + backfill
+python main.py --sync-terminology
+
+# Sprint 1: Full HCPCS Level II catalog (~8,700+ codes; CMS ZIP primary, NLM A-V fallback)
+python main.py --sync-hcpcs
+
+# Sprint 1: Automated Data Health & Quality Gate (writes data/health_report.json)
+python main.py --health-check
+
+# Full end-to-end Sprint 1 sync (FY 2027 + terminology + HCPCS + exports + health check)
+python main.py --sync-all
+
 # Run all unit & API tests
 pytest -v
 ```
@@ -82,7 +98,11 @@ pytest -v
 | `--term-queries` | `HIV AIDS diabetes hypertension asthma` | Medical terminology / condition queries |
 | `--max-list` | `100` (ICD-10/HCPCS), `50` (Conditions) | Override `maxList` across all NLM endpoints |
 | `--sync-fy2027` | `False` | Download/cache CDC FY 2027 ZIPs, parse rules & changes, rebuild FTS5, export CSVs |
-| `--force-download` | `False` | Re-download cached CDC FY 2027 ZIPs |
+| `--sync-terminology` | `False` | Harvest 100% of NLM Medical Terminology via pagination, backfill ICD-10 codes, export CSVs |
+| `--sync-hcpcs` | `False` | Harvest full HCPCS Level II catalog (CMS ZIP primary, NLM A-V fallback), export `hcpcs_billing.csv` |
+| `--health-check` | `False` | Run Data Health & Quality Gate, write `data/health_report.json`, print summary |
+| `--sync-all` | `False` | Run FY 2027 sync + full terminology + full HCPCS + CSV exports + Data Health Check |
+| `--force-download` | `False` | Re-download cached CDC FY 2027 and CMS HCPCS ZIP archives |
 | `--build-index` | `False` | Rebuild SQLite B-tree and FTS5 indexes on the existing DB (offline) |
 | `--specialty-prefix` | `None` | Optional ICD-10-CM prefixes to export `data/client_specialty_pitch.csv` |
 | `--db-path` | `data/medical_coding.db` | Output SQLite database path |
@@ -103,6 +123,7 @@ Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/health` | Service status, DB existence, and row counts per table |
+| `GET` | `/v1/health/quality` | Live automated Data Health & Quality Gate JSON report (read-only) |
 | `GET` | `/v1/icd10/{code}` | Single-code validation (dotted or dotless, e.g. `Z20.6` or `Z206`), FY 2027 rules, and change status (`404` if unknown) |
 | `POST` | `/v1/icd10/validate-batch` | Validate up to 500 codes in one query with non-billable header warnings |
 | `GET` | `/v1/icd10/search?q=...&billable_only=false&limit=20` | FTS5 full-text search across 98,403 FY 2027 records |
@@ -144,8 +165,9 @@ GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) i
 
 ## Data Sources & Key Quirks
 
-- **NIH/NLM HCPCS (`/hcpcs/v3/search`)**: Uses `sf=code,short_desc,long_desc` with `df=code,display` (because `sf=code,display` returns `0` rows on the live endpoint).
-- **NIH/NLM Conditions (`/conditions/v3/search`)**: Uses `ef=icd10cm_codes,synonyms` alongside `df=primary_name,consumer_name,icd10cm_codes,synonyms` for reliable list parsing.
+- **NIH/NLM HCPCS (`/hcpcs/v3/search`)**: Seed queries use `sf=code,short_desc,long_desc` with `df=code,display` (because `sf=code,display` returns `0` rows on the live endpoint). Bulk fallback (`scraper/hcpcs_bulk.py`) partitions `sf=code` across prefixes `A`–`V` using `count=500` and `offset` to stay below NLM's HTTP 400 cap at `offset >= 7500`.
+- **CMS HCPCS Quarterly Update**: Primary discovery fetches HTML from `https://www.cms.gov/medicare/coding-billing/healthcare-common-procedure-system/quarterly-update` using `Accept: text/html,*/*` and parses the newest `Alpha-Numeric HCPCS` `.zip` link with BeautifulSoup; when CMS blocks automated requests (e.g., HTTP `403`), the harvester automatically falls back to NLM pagination.
+- **NIH/NLM Conditions (`/conditions/v3/search`)**: Uses `ef=icd10cm_codes,synonyms` alongside `df=primary_name,consumer_name,icd10cm_codes,synonyms` for reliable list parsing. Full harvest paginates `terms=""` with `count=500` and `offset` (falling back to `a`–`z` if empty terms returns 0 rows), strips trailing `?` characters from ICD-10 codes, deduplicates by `primary_name`, and batch-upserts once per page.
 - **CDC FY 2027 Archives (`https://ftp.cdc.gov/pub/health_statistics/nchs/publications/ICD10CM/2027/`)**:
   - `icd10cm-code-descriptions-2027.zip`: parsed via `*order*2027*.txt` and `*order*addenda*2027*.txt`.
   - `icd10cm-table-and-index-2027.zip`: parsed via `*tabular*2027*.xml` (`icd10cm-tabular_-2027.xml`).

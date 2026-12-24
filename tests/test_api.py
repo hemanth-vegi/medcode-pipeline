@@ -289,3 +289,15 @@ def test_fy2027_changes_and_terminology_search(seeded_db: Path) -> None:
     assert by_name["HIV positive"]["mapped_icd10_codes"][0]["code"] == "Z21"
     assert by_name["HIV positive"]["mapped_icd10_codes"][0]["is_billable"] is True
     assert by_name["AIDS"]["mapped_icd10_codes"][0]["code"] == "B20"
+
+
+def test_health_quality_endpoint(seeded_db: Path) -> None:
+    client = TestClient(app)
+    resp = client.get("/v1/health/quality")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert 0.0 <= body["health_score"] <= 100.0
+    assert "format_integrity" in body
+    assert "completeness" in body
+    assert "crosswalk_audit" in body
+    assert body["crosswalk_audit"]["total_terminology_conditions"] == 2

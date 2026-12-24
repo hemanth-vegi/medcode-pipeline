@@ -725,15 +725,21 @@ def backfill_icd10_from_fy2027(
     if not upper_codes:
         return 0
 
-    placeholders = ", ".join("?" for _ in upper_codes)
-    rows = conn.execute(
-        f"""
-        SELECT code, long_description, fetched_at
-        FROM icd10_fy2027_rules
-        WHERE UPPER(code) IN ({placeholders})
-        """,
-        upper_codes,
-    ).fetchall()
+    rows: list[sqlite3.Row] = []
+    chunk_size = 500
+    for start in range(0, len(upper_codes), chunk_size):
+        chunk = upper_codes[start : start + chunk_size]
+        placeholders = ", ".join("?" for _ in chunk)
+        rows.extend(
+            conn.execute(
+                f"""
+                SELECT code, long_description, fetched_at
+                FROM icd10_fy2027_rules
+                WHERE UPPER(code) IN ({placeholders})
+                """,
+                chunk,
+            ).fetchall()
+        )
     if not rows:
         return 0
 

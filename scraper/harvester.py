@@ -26,6 +26,8 @@ from .config import (
     ICD10_ENDPOINT,
     ICD10_SEARCH_FIELDS,
     MAX_RETRIES,
+    NLM_MAX_OFFSET,
+    NLM_PAGE_SIZE,
     REQUEST_DELAY_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
     RETRYABLE_STATUS_CODES,
@@ -68,7 +70,7 @@ def normalize_code_list(value: Any) -> str:
     seen: set[str] = set()
     codes: list[str] = []
     for token in _CODE_SPLIT_RE.split(raw):
-        code = token.strip()
+        code = token.strip().rstrip("?").strip()
         if not code:
             continue
         key = code.upper()
@@ -81,6 +83,54 @@ def normalize_code_list(value: Any) -> str:
 def extract_category_prefix(code: str) -> str:
     """Extract the ICD-10-CM category prefix before the decimal point."""
     return code.strip().split(".", 1)[0]
+
+
+def _parse_terminology_rows(
+    rows: Sequence[Any],
+    extra_fields: dict[str, list[Any]] | None,
+    fetched_at: str,
+) -> list[dict[str, str]]:
+    """Parse NLM Conditions display rows and dict extra_fields into records."""
+    ef_icd10 = (
+        extra_fields.get("icd10cm_codes") if isinstance(extra_fields, dict) else None
+    )
+    ef_synonyms = (
+        extra_fields.get("synonyms") if isinstance(extra_fields, dict) else None
+    )
+    records: list[dict[str, str]] = []
+
+    for idx, row in enumerate(rows):
+        if not isinstance(row, list) or not row:
+            continue
+        primary_name = clean_cell(row[0])
+        if not primary_name:
+            continue
+        consumer_name = clean_cell(row[1]) if len(row) > 1 else ""
+        raw_codes = row[2] if len(row) > 2 else ""
+        raw_synonyms = row[3] if len(row) > 3 else ""
+
+        # Prefer structured list values from `ef=synonyms` when available.
+        synonyms = ""
+        if isinstance(ef_synonyms, list) and idx < len(ef_synonyms):
+            synonyms = clean_cell(ef_synonyms[idx])
+        if not synonyms:
+            synonyms = clean_cell(raw_synonyms)
+
+        icd10_codes = normalize_code_list(raw_codes)
+        if not icd10_codes and isinstance(ef_icd10, list) and idx < len(ef_icd10):
+            icd10_codes = normalize_code_list(ef_icd10[idx])
+
+        records.append(
+            {
+                "primary_name": primary_name,
+                "consumer_name": consumer_name,
+                "icd10_codes": icd10_codes,
+                "synonyms": synonyms,
+                "fetched_at": fetched_at,
+            }
+        )
+
+    return records
 
 
 def _parse_retry_after(header_value: str | None) -> float | None:
@@ -304,41 +354,7 @@ class MedCodeHarvester:
         total, _codes, extra_fields, rows = self.client.search(
             CONDITIONS_ENDPOINT, params
         )
-        ef_icd10 = extra_fields.get("icd10cm_codes") if extra_fields else None
-        ef_synonyms = extra_fields.get("synonyms") if extra_fields else None
-        fetched_at = utc_now_iso()
-        records: list[dict[str, str]] = []
-
-        for idx, row in enumerate(rows):
-            if not isinstance(row, list) or not row:
-                continue
-            primary_name = clean_cell(row[0])
-            if not primary_name:
-                continue
-            consumer_name = clean_cell(row[1]) if len(row) > 1 else ""
-            raw_codes = row[2] if len(row) > 2 else ""
-            raw_synonyms = row[3] if len(row) > 3 else ""
-
-            # Prefer structured list values from `ef=synonyms` when available.
-            synonyms = ""
-            if isinstance(ef_synonyms, list) and idx < len(ef_synonyms):
-                synonyms = clean_cell(ef_synonyms[idx])
-            if not synonyms:
-                synonyms = clean_cell(raw_synonyms)
-
-            icd10_codes = normalize_code_list(raw_codes)
-            if not icd10_codes and isinstance(ef_icd10, list) and idx < len(ef_icd10):
-                icd10_codes = normalize_code_list(ef_icd10[idx])
-
-            records.append(
-                {
-                    "primary_name": primary_name,
-                    "consumer_name": consumer_name,
-                    "icd10_codes": icd10_codes,
-                    "synonyms": synonyms,
-                    "fetched_at": fetched_at,
-                }
-            )
+        records = _parse_terminology_rows(rows, extra_fields, utc_now_iso())
 
         logger.info(
             "Terminology query %r: matched %d total, parsed %d rows.",
@@ -347,6 +363,87 @@ class MedCodeHarvester:
             len(records),
         )
         return records
+
+    def harvest_all_terminology(
+        self,
+        conn: sqlite3.Connection,
+        page_size: int = NLM_PAGE_SIZE,
+        max_offset: int = NLM_MAX_OFFSET,
+    ) -> int:
+        """Harvest 100% of NLM medical terminology using paginated count/offset calls.
+
+        Probes `terms=""` first with `count` and `offset` (never mixing `maxList`),
+        stops safely before `max_offset`, falls back to letter prefixes `a`-`z` if
+        empty `terms` returns 0 rows, deduplicates by `primary_name`, strips trailing
+        `?` from ICD-10 codes, and batch-upserts once per page.
+        """
+        seen_primary_names: set[str] = set()
+        total_upserted = 0
+
+        def _harvest_term_pages(term: str) -> tuple[int, int]:
+            nonlocal total_upserted
+            offset = 0
+            first_total = 0
+            term_upserted = 0
+
+            while offset < max_offset:
+                params = {
+                    "terms": term,
+                    "df": CONDITIONS_DISPLAY_FIELDS,
+                    "ef": CONDITIONS_EXTRA_FIELDS,
+                    "count": page_size,
+                    "offset": offset,
+                }
+                total, _codes, extra_fields, rows = self.client.search(
+                    CONDITIONS_ENDPOINT, params
+                )
+                if offset == 0:
+                    first_total = total
+                if not rows:
+                    break
+
+                parsed = _parse_terminology_rows(rows, extra_fields, utc_now_iso())
+                page_records: list[dict[str, str]] = []
+                for rec in parsed:
+                    name = rec["primary_name"]
+                    if name in seen_primary_names:
+                        continue
+                    seen_primary_names.add(name)
+                    page_records.append(rec)
+
+                if page_records:
+                    upserted = upsert_terminology_records(conn, page_records)
+                    total_upserted += upserted
+                    term_upserted += upserted
+
+                logger.info(
+                    "Terminology bulk term=%r offset=%d: total=%d, page=%d, new_upserted=%d.",
+                    term,
+                    offset,
+                    total,
+                    len(rows),
+                    len(page_records),
+                )
+
+                offset += page_size
+                if len(rows) < page_size or (total > 0 and offset >= total):
+                    break
+
+            return first_total, term_upserted
+
+        first_total, empty_upserted = _harvest_term_pages("")
+        if first_total == 0 and empty_upserted == 0:
+            logger.info(
+                "Empty terms query returned 0 rows; falling back to letter prefixes a-z."
+            )
+            for letter in "abcdefghijklmnopqrstuvwxyz":
+                _harvest_term_pages(letter)
+
+        logger.info(
+            "Full terminology harvest complete: upserted %d unique rows.",
+            total_upserted,
+        )
+        return total_upserted
 
     def run(
         self,
