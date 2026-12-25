@@ -508,6 +508,8 @@ def search_icd10_fts(
             r.long_description,
             r.chapter_desc,
             r.inclusion_terms,
+            r.excludes1,
+            r.excludes2,
             bm25(icd10_fy2027_fts) AS rank
         FROM icd10_fy2027_fts
         JOIN icd10_fy2027_rules r ON r.code = icd10_fy2027_fts.code
@@ -527,6 +529,90 @@ def search_icd10_fts(
             "long_description": row["long_description"] or "",
             "chapter_desc": row["chapter_desc"] or "",
             "inclusion_terms": row["inclusion_terms"] or "",
+            "excludes1": row["excludes1"] or "",
+            "excludes2": row["excludes2"] or "",
+        }
+        for row in rows
+    ]
+    return total, items
+
+
+def lookup_hcpcs_code(
+    conn: sqlite3.Connection,
+    code: str,
+) -> dict[str, Any] | None:
+    """Look up a single HCPCS Level II code (case-insensitive exact match)."""
+    norm = code.strip().upper()
+    if not norm:
+        return None
+    row = conn.execute(
+        """
+        SELECT code, description, fetched_at
+        FROM hcpcs_billing
+        WHERE UPPER(code) = ?
+        LIMIT 1
+        """,
+        (norm,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "valid": True,
+        "code": row["code"],
+        "description": row["description"] or "",
+        "fetched_at": row["fetched_at"],
+    }
+
+
+def search_hcpcs(
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int = 20,
+    offset: int = 0,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Search `hcpcs_billing` by code prefix or description keyword."""
+    cleaned = query.strip()
+    if not cleaned:
+        return 0, []
+    pattern = f"%{cleaned}%"
+    prefix_pattern = f"{cleaned.upper()}%"
+
+    total_row = conn.execute(
+        """
+        SELECT COUNT(*) AS cnt
+        FROM hcpcs_billing
+        WHERE code LIKE ? COLLATE NOCASE
+           OR description LIKE ? COLLATE NOCASE
+        """,
+        (pattern, pattern),
+    ).fetchone()
+    total = int(total_row["cnt"]) if total_row else 0
+    if total == 0:
+        return 0, []
+
+    rows = conn.execute(
+        """
+        SELECT code, description, fetched_at
+        FROM hcpcs_billing
+        WHERE code LIKE ? COLLATE NOCASE
+           OR description LIKE ? COLLATE NOCASE
+        ORDER BY
+            CASE
+                WHEN UPPER(code) = UPPER(?) THEN 0
+                WHEN UPPER(code) LIKE ? THEN 1
+                ELSE 2
+            END ASC,
+            code ASC
+        LIMIT ? OFFSET ?
+        """,
+        (pattern, pattern, cleaned, prefix_pattern, limit, offset),
+    ).fetchall()
+
+    items = [
+        {
+            "code": row["code"],
+            "description": row["description"] or "",
+            "fetched_at": row["fetched_at"],
         }
         for row in rows
     ]

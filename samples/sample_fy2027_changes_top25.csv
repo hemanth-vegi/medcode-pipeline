@@ -1,0 +1,26 @@
+﻿code,change_type,description,section_context,fetched_at
+C78.31,ADDED,Secondary malignant neoplasm of larynx,"[Billable] Ch 2: Malignant neoplasms of ill-defined, other secondary and unspecified sites (C76-C80)",2026-12-24T08:14:09Z
+C78.32,ADDED,Secondary malignant neoplasm of pharynx,"[Billable] Ch 2: Malignant neoplasms of ill-defined, other secondary and unspecified sites (C76-C80)",2026-12-24T08:14:09Z
+C79.83,ADDED,Secondary malignant neoplasm of oral cavity,"[Billable] Ch 2: Malignant neoplasms of ill-defined, other secondary and unspecified sites (C76-C80)",2026-12-24T08:14:09Z
+D69.1,ADDED,Qualitative platelet defects,"[Header] Ch 3: Coagulation defects, purpura and other hemorrhagic conditions (D65-D69)",2026-12-24T08:14:09Z
+D69.11,ADDED,Glanzmann thrombasthenia,"[Billable] Ch 3: Coagulation defects, purpura and other hemorrhagic conditions (D65-D69)",2026-12-24T08:14:09Z
+D69.19,ADDED,Other qualitative platelet defects,"[Billable] Ch 3: Coagulation defects, purpura and other hemorrhagic conditions (D65-D69)",2026-12-24T08:14:09Z
+E89.83,ADDED,Postprocedural hypoglycemia following a procedure,"[Header] Ch 4: Postprocedural endocrine and metabolic complications and disorders, not elsewhere classified (E89)",2026-12-24T08:14:09Z
+E89.830,ADDED,Post bariatric hypoglycemia,"[Billable] Ch 4: Postprocedural endocrine and metabolic complications and disorders, not elsewhere classified (E89)",2026-12-24T08:14:09Z
+E89.838,ADDED,Other postprocedural hypoglycemia,"[Billable] Ch 4: Postprocedural endocrine and metabolic complications and disorders, not elsewhere classified (E89)",2026-12-24T08:14:09Z
+F64.A,ADDED,"Gender identity disorder, in remission",[Billable] Ch 5: Disorders of adult personality and behavior (F60-F69),2026-12-24T08:14:09Z
+I42.0,ADDED,Dilated cardiomyopathy,[Header] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I42.00,ADDED,"Dilated cardiomyopathy, unspecified",[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I42.01,ADDED,Familial-genetic dilated cardiomyopathy,[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I42.09,ADDED,Other dilated cardiomyopathy,[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I42.8,ADDED,Other cardiomyopathies,[Header] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I42.81,ADDED,Arrhythmogenic cardiomyopathy,[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I42.89,ADDED,Other cardiomyopathies not elsewhere classified,[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I47.22,ADDED,Catecholaminergic polymorphic ventricular tachycardia [CPVT],[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I49.8,ADDED,Other specified cardiac arrhythmias,[Header] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I49.81,ADDED,Brugada syndrome,[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I49.82,ADDED,Ventricular bigeminy,[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+I49.89,ADDED,Other specified cardiac arrhythmias not elsewhere classified,[Billable] Ch 9: Other forms of heart disease (I30-I5A),2026-12-24T08:14:09Z
+J34.83,ADDED,Odontogenic sinusitis,[Header] Ch 10: Other diseases of upper respiratory tract (J30-J39),2026-12-24T08:14:09Z
+J34.830,ADDED,"Odontogenic sinusitis, maxillary sinus",[Billable] Ch 10: Other diseases of upper respiratory tract (J30-J39),2026-12-24T08:14:09Z
+J34.831,ADDED,"Odontogenic sinusitis, ethmoid sinus",[Billable] Ch 10: Other diseases of upper respiratory tract (J30-J39),2026-12-24T08:14:09Z

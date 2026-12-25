@@ -1,6 +1,8 @@
 # medcode-pipeline
 
-A production-ready Python data harvesting and API serving pipeline that collects public medical coding (`ICD-10-CM`), medical billing (`HCPCS Level II`), and medical terminology/crosswalk data from the **NIH/NLM Clinical Tables v3 APIs** and official **CDC FY 2027 ICD-10-CM release archives**, indexes everything in SQLite (including FTS5 full-text search), exports client-ready UTF-8 CSVs, and serves low-latency validation endpoints via **FastAPI** and **Docker**.
+A production-ready Python data harvesting, claim scrubbing, and API serving pipeline that collects public medical coding (`ICD-10-CM`), medical billing (`HCPCS Level II`), and medical terminology/crosswalk data from the **NIH/NLM Clinical Tables v3 APIs** and official **CDC FY 2027 ICD-10-CM release archives**, indexes everything in SQLite (including FTS5 full-text search), exports client-ready UTF-8 CSVs, audits claims for `Excludes1` conflicts and FY 2027 deletions, and serves an interactive **Web UI + FastAPI** service via **Docker**.
+
+**Data Health Score: `100.00 / 100.00`** (`0` invalid ICD-10-CM codes across 98,403 FY 2027 rules, including modern CDC Chapter 17 `QA0`/`QA1` genetic disorder codes and `U07`/`U09` codes).
 
 ## Architecture
 
@@ -9,8 +11,8 @@ NIH/NLM Clinical Tables v3 API ──┐
                                  ├─► scraper/ ──► data/medical_coding.db (B-tree + FTS5)
 CDC FY 2027 Official Releases ───┘       │                     │
                                          ▼                     ▼
-                                  Client CSV Exports    FastAPI Service (api/app.py)
-                                   (data/*.csv)          (Docker / Uvicorn :8000)
+                                  Client CSV Exports    FastAPI + Web UI (api/)
+                                   & Scrubbed Claims     (Docker / Uvicorn :8000)
 ```
 
 ## Project Layout
@@ -19,25 +21,33 @@ CDC FY 2027 Official Releases ───┘       │                     │
 medcode-pipeline/
 ├── api/
 │   ├── __init__.py
-│   └── app.py           # FastAPI validation, FTS5 search, FY 2027 & terminology API
+│   ├── app.py           # FastAPI validation, HCPCS, Claim Scrubber, FTS5 & Web UI server
+│   └── static/
+│       └── index.html   # Self-contained 3-tab dashboard (zero CDN / build step)
 ├── scraper/
 │   ├── __init__.py
 │   ├── config.py        # API URLs, CDC/CMS URLs, headers, rate limits, seeds
-│   ├── db.py            # SQLite schema, indexes, FTS5, upserts, backfill, exports
+│   ├── db.py            # SQLite schema, indexes, FTS5, ICD-10/HCPCS lookups, exports
 │   ├── harvester.py     # Rate-limited NLM HTTP client + full terminology harvester + backfill
 │   ├── hcpcs_bulk.py    # Full HCPCS Level II bulk harvester (CMS ZIP + NLM A-V fallback)
 │   ├── quality.py       # Automated Data Health & Quality Gate (health_report.json)
+│   ├── scrubber.py      # ICD-10-CM + HCPCS Claim Scrubber & pairwise Excludes1 engine
 │   └── cdc_fy2027.py    # Official CDC FY 2027 downloader, order/XML/addenda parser
+├── samples/             # Git-tracked demo artifacts (< 30 KB total)
+│   ├── sample_fy2027_changes_top25.csv
+│   ├── sample_claims_input.csv
+│   └── sample_claims_scrubbed.csv
 ├── tests/
 │   ├── test_harvester.py
 │   ├── test_hcpcs_bulk.py
 │   ├── test_quality.py
 │   ├── test_cdc_fy2027.py
+│   ├── test_scrubber.py
 │   └── test_api.py
 ├── .github/workflows/
-│   └── ci.yml           # GitHub Actions CI running pytest -v
+│   └── ci.yml           # GitHub Actions CI: pytest -v + docker-smoke-test
 ├── data/
-│   ├── .gitkeep         # Generated medical_coding.db, CSV exports, and health_report.json (gitignored)
+│   ├── .gitkeep         # Generated medical_coding.db, CSV exports, health_report.json (gitignored)
 │   └── raw/             # Cached CDC FY 2027 and CMS HCPCS ZIPs (gitignored)
 ├── Dockerfile           # Multi-stage python:3.11-slim non-root container
 ├── .dockerignore
@@ -67,7 +77,7 @@ python main.py
 # Phase 2A: Full sync including official CDC FY 2027 rules, changes & FTS5 index
 python main.py --sync-fy2027
 
-# Force re-download of cached ZIPs and export focused specialty pitch CSV
+# Force re-download cached ZIPs and export focused specialty pitch CSV
 python main.py --sync-fy2027 --force-download --specialty-prefix B20 Z20 M67
 
 # Phase 2C: Rebuild SQLite B-tree + FTS5 indexes without network calls
@@ -79,10 +89,13 @@ python main.py --sync-terminology
 # Sprint 1: Full HCPCS Level II catalog (~8,700+ codes; CMS ZIP primary, NLM A-V fallback)
 python main.py --sync-hcpcs
 
-# Sprint 1: Automated Data Health & Quality Gate (writes data/health_report.json)
+# Stage 3: Automated Data Health & Quality Gate (writes data/health_report.json — 100.00/100)
 python main.py --health-check
 
-# Full end-to-end Sprint 1 sync (FY 2027 + terminology + HCPCS + exports + health check)
+# Stage 3: Batch-scrub a claims CSV (writes claim_status, error_count, issue_summary, conflicts)
+python main.py --scrub-csv samples/sample_claims_input.csv --scrub-out samples/sample_claims_scrubbed.csv
+
+# Full end-to-end sync (FY 2027 + terminology + HCPCS + exports + health check)
 python main.py --sync-all
 
 # Run all unit & API tests
@@ -101,6 +114,8 @@ pytest -v
 | `--sync-terminology` | `False` | Harvest 100% of NLM Medical Terminology via pagination, backfill ICD-10 codes, export CSVs |
 | `--sync-hcpcs` | `False` | Harvest full HCPCS Level II catalog (CMS ZIP primary, NLM A-V fallback), export `hcpcs_billing.csv` |
 | `--health-check` | `False` | Run Data Health & Quality Gate, write `data/health_report.json`, print summary |
+| `--scrub-csv` | `None` | Audit a batch claims CSV (`claim_id`, `icd10_codes`, optional `hcpcs_codes`) |
+| `--scrub-out` | `<input>_scrubbed.csv` | Output path for the audited claims CSV produced by `--scrub-csv` |
 | `--sync-all` | `False` | Run FY 2027 sync + full terminology + full HCPCS + CSV exports + Data Health Check |
 | `--force-download` | `False` | Re-download cached CDC FY 2027 and CMS HCPCS ZIP archives |
 | `--build-index` | `False` | Rebuild SQLite B-tree and FTS5 indexes on the existing DB (offline) |
@@ -108,7 +123,26 @@ pytest -v
 | `--db-path` | `data/medical_coding.db` | Output SQLite database path |
 | `--output-dir` | `data/` | Output directory for exported CSVs |
 
-## FastAPI Service
+## Claim Scrubber (`scraper/scrubber.py`)
+
+Audits single claims (`scrub_claim`) or batch CSVs (`scrub_csv_rows` / `--scrub-csv`) against `icd10_fy2027_rules`, `icd10_fy2027_changes`, and `hcpcs_billing`:
+
+- Normalizes dotted and dotless ICD-10-CM codes (`Z206` → `Z20.6`) and uppercase HCPCS codes.
+- Flags errors with structured rule codes:
+  - `UNKNOWN_CODE` — code missing from active FY 2027 rules or HCPCS billing.
+  - `DELETED_FY2027` — code marked `DELETED` in `icd10_fy2027_changes` (e.g., `M72.2`), including the CDC description.
+  - `NON_BILLABLE_HEADER` — category/header with `is_billable=0` (e.g., `Z20`).
+  - `EXCLUDES1_CONFLICT` — parses single codes `(B20)`, `(Z21)`, wildcards `(E10.-)`, ranges `(C00-C96)`, and comma-separated groups inside `excludes1` to catch mutually exclusive pairs on the same claim (such as `["B20", "Z21"]`).
+
+## Sample Datasets (`samples/`)
+
+Small, Git-tracked CSV artifacts ready for GitHub reviewers and quick demos:
+
+- [`samples/sample_fy2027_changes_top25.csv`](samples/sample_fy2027_changes_top25.csv) — First 25 rows of FY 2027 ICD-10-CM changes.
+- [`samples/sample_claims_input.csv`](samples/sample_claims_input.csv) — 5 demo claims covering `B20`+`Z21` `Excludes1` conflict, `Z20` non-billable header, `M72.2` deleted FY 2027 code, valid `M67.A02`+`K0001`, and modern CDC `QA0.0101`+`U07.1`+`G0432`.
+- [`samples/sample_claims_scrubbed.csv`](samples/sample_claims_scrubbed.csv) — Audited output generated by `--scrub-csv`.
+
+## Interactive Web UI & FastAPI Service
 
 Start locally (uses `MEDCODE_DB_PATH`, defaulting to `data/medical_coding.db`):
 
@@ -116,17 +150,26 @@ Start locally (uses `MEDCODE_DB_PATH`, defaulting to `data/medical_coding.db`):
 uvicorn api.app:app --reload --port 8000
 ```
 
-Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
+- **Interactive Web Dashboard**: `http://127.0.0.1:8000/` (self-contained HTML/CSS/JS, zero external CDN or build step) with 3 tabs:
+  1. **Code Search** — live FTS5 search across 98k+ ICD-10-CM codes (with billable filter, `Excludes1`/`Excludes2` badges, and inspect dialog) plus HCPCS Level II catalog search.
+  2. **Claim Scrubber** — paste ICD-10 + HCPCS codes, click **Scrub Claim** (or 1-click **Load Demo Claim (B20, Z21, Z20, M72.2, M67.A02)**), view PASS/FAIL banner, `Excludes1` conflict alerts, and per-code flags.
+  3. **CSV Upload & Data Health** — upload a claims CSV to download the audited CSV (with inline preview), plus live health score & row counts.
+- **OpenAPI Docs**: `http://127.0.0.1:8000/docs`
 
 ### Endpoints
 
 | Method | Path | Description |
 | --- | --- | --- |
+| `GET` | `/` | Self-contained 3-tab Web UI dashboard |
 | `GET` | `/health` | Service status, DB existence, and row counts per table |
-| `GET` | `/v1/health/quality` | Live automated Data Health & Quality Gate JSON report (read-only) |
+| `GET` | `/v1/health/quality` | Live automated Data Health & Quality Gate JSON report (`100.00/100`) |
 | `GET` | `/v1/icd10/{code}` | Single-code validation (dotted or dotless, e.g. `Z20.6` or `Z206`), FY 2027 rules, and change status (`404` if unknown) |
-| `POST` | `/v1/icd10/validate-batch` | Validate up to 500 codes in one query with non-billable header warnings |
-| `GET` | `/v1/icd10/search?q=...&billable_only=false&limit=20` | FTS5 full-text search across 98,403 FY 2027 records |
+| `POST` | `/v1/icd10/validate-batch` | Validate up to 500 ICD-10-CM codes in one query with non-billable header warnings |
+| `GET` | `/v1/icd10/search?q=...&billable_only=false&limit=20` | FTS5 full-text search across 98,403 FY 2027 records (includes `excludes1`/`excludes2`) |
+| `GET` | `/v1/hcpcs/search?q=...&limit=20` | Search all 8,769 HCPCS Level II billing codes by code or keyword |
+| `GET` | `/v1/hcpcs/{code}` | Single HCPCS Level II code lookup (`404` if unknown) |
+| `POST` | `/v1/claims/scrub` | Audit a single claim (`{"icd10_codes": [...], "hcpcs_codes": [...]}`) with pairwise `Excludes1` conflict detection |
+| `POST` | `/v1/claims/scrub-csv` | Upload a claims CSV (`file`) and download the audited CSV attachment |
 | `GET` | `/v1/fy2027/changes?change_type=ADDED&prefix=M67` | Filter official FY 2027 `ADDED` / `DELETED` / `REVISED` codes |
 | `GET` | `/v1/terminology/search?q=HIV` | Search `medical_terminology` with mapped ICD-10 codes & billable flags |
 
@@ -136,9 +179,12 @@ Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
 # Single dotless code lookup
 Invoke-RestMethod http://127.0.0.1:8000/v1/icd10/Z206
 
-# Batch validation
-$body = @{ codes = @("B20", "Z20", "Z20.6", "M67.A02", "INVALID") } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/v1/icd10/validate-batch -ContentType "application/json" -Body $body
+# HCPCS catalog search
+Invoke-RestMethod "http://127.0.0.1:8000/v1/hcpcs/search?q=wheelchair"
+
+# Claim scrubber (catches B20+Z21 Excludes1 conflict, Z20 header, M72.2 deleted FY2027)
+$claim = @{ icd10_codes = @("B20", "Z21", "Z20", "M72.2", "M67.A02"); hcpcs_codes = @("G0432") } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/v1/claims/scrub -ContentType "application/json" -Body $claim
 
 # FTS5 billable search
 Invoke-RestMethod "http://127.0.0.1:8000/v1/icd10/search?q=plantar+fasciitis&billable_only=true"
@@ -146,7 +192,7 @@ Invoke-RestMethod "http://127.0.0.1:8000/v1/icd10/search?q=plantar+fasciitis&bil
 
 ## Docker
 
-Run the containerized API mounting your locally synced `./data` directory read-only (keeps the 100 MB SQLite DB out of the image):
+Run the containerized API mounting your locally synced `./data` directory read-only (keeps the 100+ MB SQLite DB out of the image):
 
 ```powershell
 docker compose up --build
@@ -161,10 +207,13 @@ docker run -p 8000:8000 -v "${PWD}\data:/app/data:ro" medcode-pipeline-api
 
 ## CI
 
-GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) installs `requirements.txt` and runs `pytest -v` on Python 3.11 for every push and pull request.
+GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs two jobs on every push and pull request:
+1. **`test`** — installs `requirements.txt` and runs `pytest -v` on Python 3.11.
+2. **`docker-smoke-test`** — builds the `Dockerfile`, starts the container on port `8000` with a minimal seeded SQLite DB, waits for readiness, and verifies HTTP `200` on `GET /health` and `GET /` plus `Excludes1` conflict detection on `POST /v1/claims/scrub`.
 
 ## Data Sources & Key Quirks
 
+- **CDC Modern Alphanumeric Categories (`QA0`/`QA1`)**: Official CDC FY 2026/2027 Chapter 17 genetic neurodevelopmental and hereditary cancer disorder codes use `QA0`/`QA1` (2nd character `A`), alongside `U07`/`U09`. `scraper/quality.py` validates against `^(?:[A-Z][0-9][0-9A-Z]|QA[0-9])(?:\.[0-9A-Z]{1,4})?$`, scoring **100.00/100** with `0` invalid codes.
 - **NIH/NLM HCPCS (`/hcpcs/v3/search`)**: Seed queries use `sf=code,short_desc,long_desc` with `df=code,display` (because `sf=code,display` returns `0` rows on the live endpoint). Bulk fallback (`scraper/hcpcs_bulk.py`) partitions `sf=code` across prefixes `A`–`V` using `count=500` and `offset` to stay below NLM's HTTP 400 cap at `offset >= 7500`.
 - **CMS HCPCS Quarterly Update**: Primary discovery fetches HTML from `https://www.cms.gov/medicare/coding-billing/healthcare-common-procedure-system/quarterly-update` using `Accept: text/html,*/*` and parses the newest `Alpha-Numeric HCPCS` `.zip` link with BeautifulSoup; when CMS blocks automated requests (e.g., HTTP `403`), the harvester automatically falls back to NLM pagination.
 - **NIH/NLM Conditions (`/conditions/v3/search`)**: Uses `ef=icd10cm_codes,synonyms` alongside `df=primary_name,consumer_name,icd10cm_codes,synonyms` for reliable list parsing. Full harvest paginates `terms=""` with `count=500` and `offset` (falling back to `a`–`z` if empty terms returns 0 rows), strips trailing `?` characters from ICD-10 codes, deduplicates by `primary_name`, and batch-upserts once per page.

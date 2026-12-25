@@ -25,3 +25,132 @@ jobs:
 
       - name: Run unit tests
         run: pytest -v
+
+  docker-smoke-test:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t medcode-pipeline-api:ci .
+
+      - name: Seed minimal SQLite smoke-test DB
+        run: |
+          mkdir -p "$RUNNER_TEMP/medcode-data"
+          python3 - <<'EOF'
+          import os, sqlite3
+          from pathlib import Path
+
+          db_path = Path(os.environ["RUNNER_TEMP"]) / "medcode-data" / "medical_coding.db"
+          conn = sqlite3.connect(db_path)
+          conn.executescript(
+              """
+              CREATE TABLE icd10_diagnosis (
+                  code TEXT PRIMARY KEY,
+                  description TEXT NOT NULL,
+                  category_prefix TEXT NOT NULL,
+                  fetched_at TEXT NOT NULL
+              );
+              CREATE TABLE hcpcs_billing (
+                  code TEXT PRIMARY KEY,
+                  description TEXT NOT NULL,
+                  fetched_at TEXT NOT NULL
+              );
+              CREATE TABLE medical_terminology (
+                  primary_name TEXT PRIMARY KEY,
+                  consumer_name TEXT,
+                  icd10_codes TEXT,
+                  synonyms TEXT,
+                  fetched_at TEXT NOT NULL
+              );
+              CREATE TABLE icd10_fy2027_rules (
+                  code TEXT PRIMARY KEY,
+                  code_nodot TEXT NOT NULL,
+                  is_billable INTEGER NOT NULL,
+                  short_description TEXT,
+                  long_description TEXT NOT NULL,
+                  chapter_desc TEXT,
+                  includes TEXT,
+                  inclusion_terms TEXT,
+                  excludes1 TEXT,
+                  excludes2 TEXT,
+                  code_first TEXT,
+                  use_additional_code TEXT,
+                  fetched_at TEXT NOT NULL
+              );
+              CREATE TABLE icd10_fy2027_changes (
+                  code TEXT NOT NULL,
+                  change_type TEXT NOT NULL,
+                  description TEXT,
+                  section_context TEXT,
+                  fetched_at TEXT NOT NULL,
+                  PRIMARY KEY (code, change_type)
+              );
+              CREATE VIRTUAL TABLE icd10_fy2027_fts USING fts5(
+                  code, short_description, long_description, inclusion_terms,
+                  tokenize='unicode61'
+              );
+              """
+          )
+          ts = "2026-12-25T00:00:00Z"
+          conn.executemany(
+              "INSERT INTO icd10_fy2027_rules VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              [
+                  ("B20", "B20", 1, "HIV disease", "Human immunodeficiency virus [HIV] disease", "", "", "", "asymptomatic HIV (Z21)", "", "", "", ts),
+                  ("Z21", "Z21", 1, "Asymptomatic HIV", "Asymptomatic HIV infection status", "", "", "", "HIV disease (B20)", "", "", "", ts),
+              ],
+          )
+          conn.execute("INSERT INTO hcpcs_billing VALUES ('G0432', 'Eia hiv-1/hiv-2 screen', ?)", (ts,))
+          conn.execute("INSERT INTO icd10_fy2027_fts SELECT code, short_description, long_description, inclusion_terms FROM icd10_fy2027_rules")
+          conn.commit()
+          conn.close()
+          EOF
+          chmod -R a+rX "$RUNNER_TEMP/medcode-data"
+
+      - name: Run container and verify HTTP 200 on /health and /
+        run: |
+          docker run -d --name medcode-smoke -p 8000:8000 \
+            -v "$RUNNER_TEMP/medcode-data:/app/data:ro" \
+            medcode-pipeline-api:ci
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health > /tmp/health.json; then
+              break
+            fi
+            sleep 1
+          done
+
+          cat /tmp/health.json
+          python3 - <<'EOF'
+          import json, urllib.request
+
+          health = json.loads(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5).read())
+          assert health["status"] == "ok", health
+          assert health["db_exists"] is True, health
+
+          root_resp = urllib.request.urlopen("http://127.0.0.1:8000/", timeout=5)
+          assert root_resp.status == 200
+          html = root_resp.read().decode("utf-8")
+          assert "medcode-pipeline" in html and "Claim Scrubber" in html
+
+          req = urllib.request.Request(
+              "http://127.0.0.1:8000/v1/claims/scrub",
+              data=json.dumps({"icd10_codes": ["B20", "Z21"], "hcpcs_codes": ["G0432"]}).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          scrub = json.loads(urllib.request.urlopen(req, timeout=5).read())
+          assert scrub["claim_status"] == "FAIL", scrub
+          assert any(c["rule"] == "EXCLUDES1_CONFLICT" for c in scrub["conflicts"]), scrub
+          print("Docker smoke test PASSED:", scrub["claim_status"], len(scrub["conflicts"]), "conflict(s)")
+          EOF
+
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs medcode-smoke || true
+
+      - name: Clean up container
+        if: always()
+        run: docker rm -f medcode-smoke || true

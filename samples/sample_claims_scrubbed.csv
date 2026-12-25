@@ -1,0 +1,6 @@
+claim_id,icd10_codes,hcpcs_codes,claim_status,error_count,issue_summary,conflicts
+CLM-1001,B20; Z21,G0432,FAIL,1,EXCLUDES1_CONFLICT:B20 / Z21,B20 vs Z21 (Excludes1)
+CLM-1002,Z20,,FAIL,1,NON_BILLABLE_HEADER:Z20,
+CLM-1003,M72.2,,FAIL,2,DELETED_FY2027:M72.2 (Plantar fascial fibromatosis); NON_BILLABLE_HEADER:M72.2,
+CLM-1004,M67.A02,K0001,PASS,0,OK,
+CLM-1005,QA0.0101; U07.1,G0432,PASS,0,OK,

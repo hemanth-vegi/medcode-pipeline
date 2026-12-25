@@ -14,6 +14,7 @@ from scraper.db import (
     rebuild_fy2027_fts_index,
     upsert_fy2027_changes,
     upsert_fy2027_rules,
+    upsert_hcpcs_records,
     upsert_icd10_records,
     upsert_terminology_records,
 )
@@ -148,6 +149,29 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     "use_additional_code": "",
                     "fetched_at": "2026-12-24T00:00:00Z",
                 },
+                {
+                    "code": "M72.2",
+                    "code_nodot": "M722",
+                    "is_billable": 0,
+                    "short_description": "Plantar fascial fibromatosis",
+                    "long_description": "Plantar fascial fibromatosis",
+                    "chapter_desc": "Diseases of the musculoskeletal system (M00-M99)",
+                    "includes": "",
+                    "inclusion_terms": "",
+                    "excludes1": "",
+                    "excludes2": "",
+                    "code_first": "",
+                    "use_additional_code": "",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+            ],
+        )
+        upsert_hcpcs_records(
+            conn,
+            [
+                {"code": "G0432", "description": "Eia hiv-1/hiv-2 screen", "fetched_at": "2026-12-24T00:00:00Z"},
+                {"code": "K0001", "description": "Standard wheelchair", "fetched_at": "2026-12-24T00:00:00Z"},
+                {"code": "E2210", "description": "Wheelchair bearings", "fetched_at": "2026-12-24T00:00:00Z"},
             ],
         )
         upsert_fy2027_changes(
@@ -158,6 +182,13 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     "change_type": "ADDED",
                     "description": "Plantar fasciitis, left foot",
                     "section_context": "[Billable] Ch 13: Disorders of synovium and tendon (M65-M67)",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "M72.2",
+                    "change_type": "DELETED",
+                    "description": "Plantar fascial fibromatosis",
+                    "section_context": "[Billable] Ch 13",
                     "fetched_at": "2026-12-24T00:00:00Z",
                 },
                 {
@@ -191,8 +222,8 @@ def test_health_ok_and_degraded(seeded_db: Path, tmp_path: Path, monkeypatch: py
     body = resp.json()
     assert body["status"] == "ok"
     assert body["db_exists"] is True
-    assert body["table_counts"]["icd10_fy2027_rules"] == 6
-    assert body["table_counts"]["icd10_fy2027_changes"] == 3
+    assert body["table_counts"]["icd10_fy2027_rules"] == 7
+    assert body["table_counts"]["icd10_fy2027_changes"] == 4
 
     missing_path = tmp_path / "does_not_exist.db"
     monkeypatch.setenv("MEDCODE_DB_PATH", str(missing_path))
@@ -301,3 +332,83 @@ def test_health_quality_endpoint(seeded_db: Path) -> None:
     assert "completeness" in body
     assert "crosswalk_audit" in body
     assert body["crosswalk_audit"]["total_terminology_conditions"] == 2
+
+
+def test_dashboard_root_serves_html(seeded_db: Path) -> None:
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+    assert resp.headers.get("x-content-type-options") == "nosniff"
+    assert "Claim Scrubber" in resp.text
+    assert "Code Search" in resp.text
+    assert "CSV Upload &amp; Data Health" in resp.text
+
+
+def test_hcpcs_lookup_and_search(seeded_db: Path) -> None:
+    client = TestClient(app)
+
+    single = client.get("/v1/hcpcs/k0001")
+    assert single.status_code == 200
+    assert single.json()["code"] == "K0001"
+    assert single.json()["description"] == "Standard wheelchair"
+
+    missing = client.get("/v1/hcpcs/Z9999")
+    assert missing.status_code == 404
+
+    search = client.get("/v1/hcpcs/search?q=wheelchair")
+    assert search.status_code == 200
+    assert search.json()["total"] == 2
+    assert {r["code"] for r in search.json()["results"]} == {"K0001", "E2210"}
+
+
+def test_claims_scrub_and_csv_upload(seeded_db: Path) -> None:
+    client = TestClient(app)
+
+    empty = client.post("/v1/claims/scrub", json={"icd10_codes": [], "hcpcs_codes": []})
+    assert empty.status_code == 422
+
+    resp = client.post(
+        "/v1/claims/scrub",
+        json={
+            "icd10_codes": ["B20", "Z21", "Z20", "M72.2", "M67.A02"],
+            "hcpcs_codes": ["G0432", "K0001"],
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["claim_status"] == "FAIL"
+    assert any(c["code_a"] == "B20" and c["code_b"] == "Z21" for c in body["conflicts"])
+    issue_rules = {i["rule"] for i in body["issues"]}
+    assert {"EXCLUDES1_CONFLICT", "NON_BILLABLE_HEADER", "DELETED_FY2027"}.issubset(issue_rules)
+
+    # CSV upload endpoint
+    csv_payload = (
+        "claim_id,icd10_codes,hcpcs_codes\n"
+        "C1,B20; Z21,G0432\n"
+        "C2,M67.A02,K0001\n"
+    ).encode("utf-8")
+    up = client.post(
+        "/v1/claims/scrub-csv",
+        files={"file": ("demo.csv", csv_payload, "text/csv")},
+    )
+    assert up.status_code == 200
+    assert "text/csv" in up.headers["content-type"]
+    assert 'filename="scrubbed_demo.csv"' in up.headers.get("content-disposition", "")
+    text = up.text
+    assert "claim_status,error_count,issue_summary,conflicts" in text
+    assert "B20 vs Z21 (Excludes1)" in text
+    assert "PASS,0,OK," in text
+
+    bad = client.post(
+        "/v1/claims/scrub-csv",
+        files={"file": ("bad.csv", b"wrong_col,other\n1,2\n", "text/csv")},
+    )
+    assert bad.status_code == 400
+
+
+def test_search_icd10_includes_excludes_fields(seeded_db: Path) -> None:
+    client = TestClient(app)
+    resp = client.get("/v1/icd10/search?q=plantar+fasciitis&billable_only=true")
+    assert resp.status_code == 200
+    assert resp.json()["results"][0]["excludes1"] == "Dupuytren (M72.0)"

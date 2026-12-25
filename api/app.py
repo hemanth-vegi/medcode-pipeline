@@ -1,27 +1,42 @@
-"""FastAPI ICD-10-CM validation, FTS5 search, and FY 2027 rules service."""
+"""FastAPI ICD-10-CM validation, HCPCS lookup, Claim Scrubber, and Web UI service."""
 
 from __future__ import annotations
 
+import csv
+import io
 import os
+import re
 import sqlite3
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from scraper.config import DEFAULT_DB_PATH
 from scraper.db import (
     get_table_counts,
+    lookup_hcpcs_code,
     lookup_icd10_code,
     query_fy2027_changes,
+    search_hcpcs,
     search_icd10_fts,
     search_terminology,
     validate_icd10_batch,
 )
 from scraper.quality import run_health_check
+from scraper.scrubber import (
+    get_scrubbed_csv_fieldnames,
+    scrub_claim,
+    scrub_csv_rows,
+)
 
 _VALID_CHANGE_TYPES = frozenset({"ADDED", "DELETED", "REVISED"})
+_STATIC_INDEX_PATH = Path(__file__).resolve().parent / "static" / "index.html"
+_MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB safety limit
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def get_db_path() -> Path:
@@ -29,8 +44,8 @@ def get_db_path() -> Path:
     return Path(os.environ.get("MEDCODE_DB_PATH", str(DEFAULT_DB_PATH)))
 
 
-def get_db() -> Iterator[sqlite3.Connection]:
-    """Open a read-only SQLite connection for each request."""
+def _open_readonly_db() -> sqlite3.Connection:
+    """Open a read-only SQLite connection or raise HTTP 503 if missing."""
     db_path = get_db_path()
     if not db_path.exists():
         raise HTTPException(
@@ -42,6 +57,12 @@ def get_db() -> Iterator[sqlite3.Connection]:
         )
     conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
+    return conn
+
+
+def get_db() -> Iterator[sqlite3.Connection]:
+    """Open a read-only SQLite connection for each request."""
+    conn = _open_readonly_db()
     try:
         yield conn
     finally:
@@ -108,6 +129,8 @@ class ICD10SearchItem(BaseModel):
     long_description: str
     chapter_desc: str
     inclusion_terms: str
+    excludes1: str = ""
+    excludes2: str = ""
 
 
 class ICD10SearchResponse(BaseModel):
@@ -117,6 +140,27 @@ class ICD10SearchResponse(BaseModel):
     limit: int
     offset: int
     results: list[ICD10SearchItem]
+
+
+class HCPCSDetailResponse(BaseModel):
+    valid: bool
+    code: str
+    description: str
+    fetched_at: str
+
+
+class HCPCSSearchItem(BaseModel):
+    code: str
+    description: str
+    fetched_at: str
+
+
+class HCPCSSearchResponse(BaseModel):
+    query: str
+    total: int
+    limit: int
+    offset: int
+    results: list[HCPCSSearchItem]
 
 
 class FY2027ChangesResponse(BaseModel):
@@ -147,14 +191,52 @@ class TerminologySearchResponse(BaseModel):
     results: list[TerminologySearchItem]
 
 
+class ClaimScrubRequest(BaseModel):
+    icd10_codes: list[str] = Field(default_factory=list, max_length=200)
+    hcpcs_codes: list[str] = Field(default_factory=list, max_length=200)
+
+
 app = FastAPI(
     title="medcode-pipeline API",
     description=(
-        "Fast ICD-10-CM FY 2027 validation, clinical rules lookup, FTS5 search, "
-        "FY 2027 addenda tracking, and medical terminology crosswalk service."
+        "Fast ICD-10-CM FY 2027 validation, HCPCS Level II catalog search, "
+        "pairwise Excludes1 claim scrubbing, FTS5 search, FY 2027 addenda "
+        "tracking, and interactive web dashboard."
     ),
-    version="2.1.0",
+    version="3.0.0",
 )
+
+
+def _sanitize_download_name(filename: str | None) -> str:
+    raw = Path(filename or "claims.csv").name
+    cleaned = _SAFE_FILENAME_RE.sub("_", raw).strip("._") or "claims.csv"
+    if not cleaned.lower().endswith(".csv"):
+        cleaned = f"{cleaned}.csv"
+    if cleaned.startswith("scrubbed_"):
+        return cleaned
+    return f"scrubbed_{cleaned}"
+
+
+@app.get("/", include_in_schema=False)
+def serve_dashboard() -> FileResponse:
+    """Serve the self-contained interactive medcode-pipeline Web UI."""
+    if not _STATIC_INDEX_PATH.exists():
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": "ui_missing",
+                "message": f"Static UI file not found at {_STATIC_INDEX_PATH}.",
+            },
+        )
+    return FileResponse(
+        _STATIC_INDEX_PATH,
+        media_type="text/html; charset=utf-8",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+        },
+    )
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
@@ -195,7 +277,7 @@ def health_check() -> HealthResponse:
 @app.get("/v1/health/quality", tags=["system"])
 def health_quality(
     conn: sqlite3.Connection = Depends(get_db),
-) -> dict:
+) -> dict[str, Any]:
     """Run the automated Data Health & Quality Gate against the active SQLite DB."""
     return run_health_check(conn, output_path=None)
 
@@ -278,6 +360,142 @@ def get_icd10_code(
             },
         )
     return ICD10DetailResponse(**record)
+
+
+# Register static /v1/hcpcs/search BEFORE /v1/hcpcs/{code}.
+@app.get("/v1/hcpcs/search", response_model=HCPCSSearchResponse, tags=["hcpcs"])
+def search_hcpcs_codes(
+    q: str = Query(..., min_length=1, description="HCPCS code prefix or description keyword."),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> HCPCSSearchResponse:
+    """Search the HCPCS Level II billing catalog by code or keyword."""
+    total, rows = search_hcpcs(conn, query=q, limit=limit, offset=offset)
+    return HCPCSSearchResponse(
+        query=q,
+        total=total,
+        limit=limit,
+        offset=offset,
+        results=[HCPCSSearchItem(**r) for r in rows],
+    )
+
+
+@app.get("/v1/hcpcs/{code}", response_model=HCPCSDetailResponse, tags=["hcpcs"])
+def get_hcpcs_code(
+    code: str,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> HCPCSDetailResponse:
+    """Look up a single HCPCS Level II billing code."""
+    record = lookup_hcpcs_code(conn, code)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "code_not_found",
+                "code": code,
+                "message": f"HCPCS code '{code}' was not found in hcpcs_billing.",
+            },
+        )
+    return HCPCSDetailResponse(**record)
+
+
+@app.post("/v1/claims/scrub", tags=["claims"])
+def scrub_single_claim(
+    payload: ClaimScrubRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Audit a single claim for unknown, deleted FY 2027, header, and Excludes1 errors."""
+    has_icd = any(c and c.strip() for c in payload.icd10_codes)
+    has_hcpcs = any(c and c.strip() for c in payload.hcpcs_codes)
+    if not has_icd and not has_hcpcs:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "empty_claim",
+                "message": "Provide at least one ICD-10-CM or HCPCS code to scrub.",
+            },
+        )
+    return scrub_claim(
+        conn,
+        icd10_codes=payload.icd10_codes,
+        hcpcs_codes=payload.hcpcs_codes,
+    )
+
+
+def _scrub_csv_in_worker(
+    text: str,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Parse and scrub CSV rows inside a single worker thread with its own DB connection."""
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames or "icd10_codes" not in reader.fieldnames:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "missing_columns",
+                "message": "CSV must contain an 'icd10_codes' header column (recommended: claim_id,icd10_codes,hcpcs_codes).",
+            },
+        )
+
+    conn = _open_readonly_db()
+    try:
+        fieldnames = get_scrubbed_csv_fieldnames(reader.fieldnames)
+        audited_rows = scrub_csv_rows(conn, reader)
+    finally:
+        conn.close()
+    return fieldnames, audited_rows
+
+
+@app.post("/v1/claims/scrub-csv", tags=["claims"])
+async def scrub_claims_csv(
+    file: UploadFile = File(...),
+) -> Response:
+    """Upload a claims CSV and return an audited CSV attachment."""
+    raw_bytes = await file.read(_MAX_CSV_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > _MAX_CSV_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "error": "file_too_large",
+                "message": "CSV upload exceeds the 5 MB limit.",
+            },
+        )
+    if not raw_bytes.strip():
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "empty_file",
+                "message": "Uploaded CSV file is empty.",
+            },
+        )
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "invalid_encoding",
+                "message": "CSV file must be UTF-8 encoded.",
+            },
+        ) from exc
+
+    fieldnames, audited_rows = await run_in_threadpool(_scrub_csv_in_worker, text)
+
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(audited_rows)
+
+    download_name = _sanitize_download_name(file.filename)
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{download_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.get(

@@ -22,9 +22,10 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY scraper/ ./scraper/
 COPY api/ ./api/
+COPY api/static/ ./api/static/
 COPY main.py ./main.py
 COPY data/.gitkeep ./data/.gitkeep
-RUN chown -R appuser:appgroup /app
+RUN test -f /app/api/static/index.html && chown -R appuser:appgroup /app
 
 USER appuser
 

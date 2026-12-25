@@ -12,7 +12,9 @@ from typing import Any, Mapping
 from .config import HEALTH_REPORT_PATH
 from .db import get_table_counts
 
-ICD10_CODE_RE = re.compile(r"^[A-TV-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?$")
+ICD10_CODE_RE = re.compile(
+    r"^(?:[A-Z][0-9][0-9A-Z]|QA[0-9])(?:\.[0-9A-Z]{1,4})?$"
+)
 HCPCS_CODE_RE = re.compile(r"^[A-V][0-9]{4}$")
 _CODE_SPLIT_RE = re.compile(r"[,;]+")
 _MAX_EXAMPLES = 15

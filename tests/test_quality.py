@@ -13,7 +13,7 @@ from scraper.db import (
     upsert_hcpcs_records,
     upsert_terminology_records,
 )
-from scraper.quality import format_health_report_summary, run_health_check
+from scraper.quality import ICD10_CODE_RE, format_health_report_summary, run_health_check
 
 
 def test_run_health_check_detects_all_issue_categories_and_caps_examples(
@@ -169,5 +169,86 @@ def test_run_health_check_clean_dataset_scores_100(tmp_path: Path) -> None:
         report = run_health_check(conn, output_path=None)
         assert report["health_score"] == 100.0
         assert report["status"] == "healthy"
+    finally:
+        conn.close()
+
+
+def test_icd10_regex_accepts_qa_and_u_codes_and_rejects_malformed() -> None:
+    valid_codes = [
+        "QA0",
+        "QA0.0101",
+        "QA1.790",
+        "QA1.792",
+        "U07.1",
+        "U09.9",
+        "B20",
+        "Z20.6",
+        "M67.A02",
+        "A00.0",
+    ]
+    invalid_codes = [
+        "ZZZ9",
+        "123.4",
+        "QB0",
+        "QA99",
+        "QA0.12345",
+        "BAD_CODE",
+        "A1",
+        "",
+        "b20",
+    ]
+
+    for code in valid_codes:
+        assert ICD10_CODE_RE.fullmatch(code), f"Expected valid ICD-10 code: {code}"
+
+    for code in invalid_codes:
+        assert not ICD10_CODE_RE.fullmatch(code), f"Expected invalid ICD-10 code: {code}"
+
+
+def test_run_health_check_accepts_qa0_and_u07_at_100(tmp_path: Path) -> None:
+    conn = get_connection(tmp_path / "modern_cdc.db")
+    try:
+        init_db(conn)
+        upsert_fy2027_rules(
+            conn,
+            [
+                {
+                    "code": "QA0.0101",
+                    "code_nodot": "QA00101",
+                    "is_billable": 1,
+                    "short_description": "SCN2A-related neurodevelopmental disorder",
+                    "long_description": "SCN2A-related neurodevelopmental disorder",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "U07.1",
+                    "code_nodot": "U071",
+                    "is_billable": 1,
+                    "short_description": "COVID-19",
+                    "long_description": "COVID-19",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+            ],
+        )
+        upsert_hcpcs_records(
+            conn,
+            [{"code": "G0432", "description": "HIV screen", "fetched_at": "2026-12-24T00:00:00Z"}],
+        )
+        upsert_terminology_records(
+            conn,
+            [
+                {
+                    "primary_name": "COVID-19",
+                    "consumer_name": "COVID-19",
+                    "icd10_codes": "U07.1",
+                    "synonyms": "SARS-CoV-2",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                }
+            ],
+        )
+
+        report = run_health_check(conn, output_path=None)
+        assert report["format_integrity"]["icd10_fy2027_rules"]["invalid"] == 0
+        assert report["health_score"] == 100.0
     finally:
         conn.close()

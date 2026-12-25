@@ -25,6 +25,7 @@ from scraper.db import (
 from scraper.harvester import MedCodeHarvester
 from scraper.hcpcs_bulk import sync_hcpcs
 from scraper.quality import format_health_report_summary, run_health_check
+from scraper.scrubber import scrub_csv_file
 
 logger = logging.getLogger("medcode_pipeline")
 
@@ -149,6 +150,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=DATA_DIR,
         help=f"Directory for exported CSV files (default: {DATA_DIR}).",
     )
+    parser.add_argument(
+        "--scrub-csv",
+        type=Path,
+        default=None,
+        help=(
+            "Audit a batch claims CSV (columns: claim_id, icd10_codes, "
+            "optional hcpcs_codes) against FY 2027 rules and HCPCS billing."
+        ),
+    )
+    parser.add_argument(
+        "--scrub-out",
+        type=Path,
+        default=None,
+        help="Output path for the audited claims CSV produced by --scrub-csv.",
+    )
     return parser
 
 
@@ -175,9 +191,29 @@ def main(argv: list[str] | None = None) -> int:
         run_term = bool(args.sync_terminology or args.sync_all)
         run_hcpcs = bool(args.sync_hcpcs or args.sync_all)
         run_quality = bool(args.health_check or args.sync_all)
+        run_scrub = args.scrub_csv is not None
         has_targeted_mode = bool(
-            run_fy2027 or run_term or run_hcpcs or run_quality or args.build_index
+            run_fy2027 or run_term or run_hcpcs or run_quality or args.build_index or run_scrub
         )
+
+        if run_scrub:
+            if not args.scrub_csv.exists():
+                raise FileNotFoundError(f"Claims CSV not found: {args.scrub_csv}")
+            out_path = args.scrub_out or args.scrub_csv.with_name(
+                f"{args.scrub_csv.stem}_scrubbed.csv"
+            )
+            audited = scrub_csv_file(conn, args.scrub_csv, out_path)
+            passed = sum(1 for r in audited if r["claim_status"] == "PASS")
+            failed = len(audited) - passed
+            logger.info(
+                "Scrubbed %d claims (%d PASS, %d FAIL) -> %s",
+                len(audited),
+                passed,
+                failed,
+                out_path,
+            )
+            if not (run_fy2027 or run_term or run_hcpcs or run_quality or args.build_index):
+                return 0
 
         if args.build_index and not (run_fy2027 or run_term or run_hcpcs or run_quality):
             indexed = rebuild_fy2027_fts_index(conn)

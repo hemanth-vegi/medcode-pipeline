@@ -1,0 +1,1862 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>medcode-pipeline — FY 2027 Code Search &amp; Claim Scrubber</title>
+  <style>
+    :root {
+      --bg: #f4f7f9;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --ink: #0f172a;
+      --ink-muted: #475569;
+      --border: #d8e1e8;
+      --border-strong: #64748b;
+      --accent: #0f766e;
+      --accent-hover: #0d5f59;
+      --accent-soft: #e6f4f2;
+      --ok-bg: #ecfdf5;
+      --ok-ink: #065f46;
+      --ok-border: #a7f3d0;
+      --err-bg: #fef2f2;
+      --err-ink: #991b1b;
+      --err-border: #fecaca;
+      --warn-bg: #fffbeb;
+      --warn-ink: #92400e;
+      --warn-border: #fde68a;
+      --info-bg: #eff6ff;
+      --info-ink: #1e40af;
+      --info-border: #bfdbfe;
+      --ex1-bg: #fdf2f8;
+      --ex1-ink: #9d174d;
+      --ex1-border: #fbcfe8;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --radius: 12px;
+      --shadow: 0 1px 3px rgb(15 23 42 / 0.06), 0 8px 24px rgb(15 23 42 / 0.04);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+      min-block-size: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
+    .skip-link:focus-visible {
+      position: fixed;
+      inset-block-start: 0.75rem;
+      inset-inline-start: 0.75rem;
+      z-index: 100;
+      background: var(--ink);
+      color: #ffffff;
+      padding: 0.65rem 1rem;
+      border-radius: 8px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .container {
+      width: min(1160px, 100% - 2rem);
+      margin-inline: auto;
+    }
+
+    /* Header */
+    .site-header {
+      background: var(--surface);
+      border-block-end: 1px solid var(--border);
+    }
+
+    .header-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding-block: 1.15rem;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+    }
+
+    .brand-mark {
+      inline-size: 2.5rem;
+      block-size: 2.5rem;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: clamp(1.15rem, 2vw, 1.45rem);
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .brand p {
+      margin: 0.15rem 0 0;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+    }
+
+    .header-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.65rem;
+    }
+
+    .header-link {
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 0.875rem;
+      text-decoration: none;
+      padding: 0.45rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+    }
+
+    .header-link:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+
+    /* Main Tabs */
+    main {
+      flex: 1;
+      padding-block: 1.25rem 2.5rem;
+    }
+
+    .tablist {
+      display: flex;
+      overflow-x: auto;
+      gap: 0.25rem;
+      border-block-end: 1px solid var(--border);
+      margin-block-end: 1.25rem;
+      scroll-snap-type: inline proximity;
+      scrollbar-width: thin;
+    }
+
+    [role="tab"] {
+      position: relative;
+      flex: none;
+      scroll-snap-align: start;
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink-muted);
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.95rem;
+      min-block-size: 46px;
+      padding: 0.7rem 1.15rem;
+      cursor: pointer;
+      white-space: nowrap;
+      border-radius: 8px 8px 0 0;
+    }
+
+    [role="tab"]:hover {
+      color: var(--ink);
+      background: rgb(15 118 110 / 0.06);
+    }
+
+    [role="tab"][aria-selected="true"] {
+      color: var(--accent);
+    }
+
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+
+    /* Never style the [role="tabpanel"] box directly because hidden="until-found" retains box styles */
+    .panel-grid {
+      display: grid;
+    }
+
+    .panel-grid > [role="tabpanel"] {
+      grid-area: 1 / 1;
+    }
+
+    .panel-body {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.25rem;
+      box-shadow: var(--shadow);
+    }
+
+    .card h2 {
+      margin: 0 0 0.35rem;
+      font-size: 1.1rem;
+      letter-spacing: -0.01em;
+    }
+
+    .card h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1rem;
+    }
+
+    .subtitle {
+      margin: 0 0 1rem;
+      font-size: 0.9rem;
+      color: var(--ink-muted);
+    }
+
+    /* Forms */
+    .form-grid {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .field label,
+    fieldset legend {
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: var(--ink);
+    }
+
+    .hint {
+      font-size: 0.82rem;
+      color: var(--ink-muted);
+    }
+
+    input[type="search"],
+    input[type="text"],
+    input[type="file"],
+    textarea {
+      font: inherit;
+      font-size: max(1rem, 0.95em);
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 0.65rem 0.85rem;
+      min-block-size: 44px;
+      inline-size: 100%;
+    }
+
+    textarea {
+      font-family: var(--mono);
+      resize: vertical;
+      min-block-size: 5.5rem;
+    }
+
+    .code-input {
+      font-family: var(--mono);
+    }
+
+    .row-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.85rem;
+    }
+
+    .search-bar {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.65rem;
+    }
+
+    fieldset.inline-fieldset {
+      border: 0;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    fieldset.inline-fieldset legend {
+      float: inline-start;
+      margin-inline-end: 0.5rem;
+    }
+
+    .check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.92rem;
+      font-weight: 500;
+      cursor: pointer;
+      min-block-size: 36px;
+    }
+
+    .check-label input {
+      accent-color: var(--accent);
+      inline-size: 1.05rem;
+      block-size: 1.05rem;
+      margin: 0;
+    }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.92rem;
+      border-radius: 8px;
+      padding: 0.65rem 1.15rem;
+      min-block-size: 44px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface-muted);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover {
+      background: #e2e8f0;
+    }
+
+    .btn-sm {
+      min-block-size: 34px;
+      padding: 0.3rem 0.7rem;
+      font-size: 0.82rem;
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .chip {
+      appearance: none;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 500;
+      padding: 0.3rem 0.65rem;
+      border-radius: 999px;
+      cursor: pointer;
+      min-block-size: 30px;
+    }
+
+    .chip:hover {
+      color: var(--accent);
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge-ok {
+      background: var(--ok-bg);
+      color: var(--ok-ink);
+      border-color: var(--ok-border);
+    }
+
+    .badge-error {
+      background: var(--err-bg);
+      color: var(--err-ink);
+      border-color: var(--err-border);
+    }
+
+    .badge-warn {
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+      border-color: var(--warn-border);
+    }
+
+    .badge-info {
+      background: var(--info-bg);
+      color: var(--info-ink);
+      border-color: var(--info-border);
+    }
+
+    .badge-ex1 {
+      background: var(--ex1-bg);
+      color: var(--ex1-ink);
+      border-color: var(--ex1-border);
+    }
+
+    .badge-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+    }
+
+    /* Banners & Alerts */
+    .banner {
+      border-radius: var(--radius);
+      padding: 1rem 1.15rem;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .banner-pass {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-ink);
+    }
+
+    .banner-fail {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-ink);
+    }
+
+    .banner-title {
+      font-weight: 800;
+      font-size: 1.15rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .conflict-box {
+      border: 1px solid var(--ex1-border);
+      background: var(--ex1-bg);
+      color: var(--ex1-ink);
+      border-radius: var(--radius);
+      padding: 1rem 1.15rem;
+    }
+
+    .conflict-box h3 {
+      margin: 0 0 0.5rem;
+      font-size: 0.98rem;
+    }
+
+    .conflict-list {
+      margin: 0;
+      padding-inline-start: 1.25rem;
+      display: grid;
+      gap: 0.35rem;
+      font-size: 0.9rem;
+    }
+
+    .alert-error {
+      border: 1px solid var(--err-border);
+      background: var(--err-bg);
+      color: var(--err-ink);
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+      font-size: 0.9rem;
+      font-weight: 500;
+    }
+
+    /* Responsive Tables */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(560px, 75vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.9rem;
+    }
+
+    caption {
+      text-align: start;
+      padding: 0.7rem 0.9rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: var(--surface-muted);
+      border-block-end: 1px solid var(--border);
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--surface-muted);
+    }
+
+    th, td {
+      text-align: start;
+      padding: 0.65rem 0.85rem;
+      border-block-end: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th[scope="col"] {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      background: var(--surface-muted);
+      white-space: nowrap;
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td {
+      border-block-end: 0;
+    }
+
+    tbody th[scope="row"] {
+      position: sticky;
+      inset-inline-start: 0;
+      background: var(--surface);
+      font-family: var(--mono);
+      font-weight: 700;
+      white-space: nowrap;
+      z-index: 1;
+    }
+
+    .mono {
+      font-family: var(--mono);
+    }
+
+    .issue-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 0.35rem;
+    }
+
+    .issue-item {
+      font-size: 0.84rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.35rem;
+    }
+
+    .pagination {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-block-start: 0.85rem;
+      font-size: 0.88rem;
+      color: var(--ink-muted);
+    }
+
+    /* Stats Grid */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .stat-tile {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.9rem 1rem;
+      background: var(--surface-muted);
+    }
+
+    .stat-label {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .stat-value {
+      font-family: var(--mono);
+      font-size: 1.5rem;
+      font-weight: 800;
+      margin-block-start: 0.25rem;
+      color: var(--ink);
+    }
+
+    .progress-list {
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .progress-row {
+      display: grid;
+      gap: 0.25rem;
+    }
+
+    .progress-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+
+    progress {
+      inline-size: 100%;
+      block-size: 0.65rem;
+      accent-color: var(--accent);
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1.25rem;
+    }
+
+    /* Native Detail Dialog */
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0;
+      inline-size: min(680px, calc(100% - 2rem));
+      max-block-size: 85vh;
+      box-shadow: 0 24px 48px rgb(15 23 42 / 0.2);
+      color: var(--ink);
+    }
+
+    dialog::backdrop {
+      background: rgb(15 23 42 / 0.45);
+    }
+
+    .dialog-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 1rem 1.25rem;
+      border-block-end: 1px solid var(--border);
+      background: var(--surface-muted);
+    }
+
+    .dialog-head h2 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-family: var(--mono);
+    }
+
+    .dialog-body {
+      padding: 1.15rem 1.25rem;
+      overflow-y: auto;
+      display: grid;
+      gap: 0.9rem;
+      font-size: 0.9rem;
+    }
+
+    .detail-block h3 {
+      margin: 0 0 0.25rem;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+    }
+
+    .detail-block p {
+      margin: 0;
+    }
+
+    .site-footer {
+      border-block-start: 1px solid var(--border);
+      background: var(--surface);
+      padding-block: 0.9rem;
+      font-size: 0.84rem;
+      color: var(--ink-muted);
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 1.5rem 1rem;
+      color: var(--ink-muted);
+      font-size: 0.92rem;
+    }
+
+    /* Container-query stacked table for narrow viewports */
+    @container (width < 640px) {
+      table, thead, tbody, tr, th, td {
+        display: block;
+      }
+
+      thead {
+        display: none;
+      }
+
+      tbody tr {
+        margin: 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+
+      tbody th[scope="row"] {
+        position: sticky;
+        inset-block-start: 0;
+        background: var(--surface-muted);
+        border-block-end: 1px solid var(--border);
+      }
+
+      td {
+        border-block-end: 1px solid #eef2f6;
+      }
+
+      td[data-label]::before {
+        content: attr(data-label) ": ";
+        font-weight: 700;
+        color: var(--ink-muted);
+        font-size: 0.78rem;
+        text-transform: uppercase;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .search-bar {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 12l2 2 4-4"/>
+            <path d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/>
+          </svg>
+        </div>
+        <div>
+          <h1>medcode-pipeline</h1>
+          <p>CDC FY 2027 ICD-10-CM &amp; HCPCS Level II Validation · Claim Scrubber</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <span id="header-health-badge" class="badge badge-info" role="status" aria-live="polite">Checking health…</span>
+        <a class="header-link" href="/docs">OpenAPI Docs</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container" tabindex="-1">
+    <div class="tablist" role="tablist" aria-label="Dashboard sections">
+      <button type="button" role="tab" id="tab-search" aria-selected="true" tabindex="0">Code Search</button>
+      <button type="button" role="tab" id="tab-scrubber" aria-selected="false" tabindex="-1">Claim Scrubber</button>
+      <button type="button" role="tab" id="tab-batch" aria-selected="false" tabindex="-1">CSV Upload &amp; Data Health</button>
+    </div>
+
+    <div class="panel-grid">
+      <!-- TAB 1: CODE SEARCH -->
+      <section role="tabpanel" id="panel-search" aria-labelledby="tab-search" tabindex="0">
+        <div class="panel-body">
+          <div class="card">
+            <h2>Live Code Search</h2>
+            <p class="subtitle">Search 98k+ FY 2027 ICD-10-CM rules (with FTS5 ranking &amp; Excludes1/Excludes2 flags) or the full HCPCS Level II billing catalog.</p>
+
+            <search>
+              <form id="search-form" class="form-grid" aria-label="Medical code search">
+                <div class="row-controls">
+                  <fieldset class="inline-fieldset">
+                    <legend>Catalog</legend>
+                    <label class="check-label">
+                      <input type="radio" name="catalog" value="icd10" checked>
+                      ICD-10-CM FY 2027
+                    </label>
+                    <label class="check-label">
+                      <input type="radio" name="catalog" value="hcpcs">
+                      HCPCS Level II
+                    </label>
+                  </fieldset>
+
+                  <label id="billable-toggle-wrap" class="check-label">
+                    <input type="checkbox" id="billable-only">
+                    Billable only
+                  </label>
+                </div>
+
+                <div class="field">
+                  <label for="search-input">Search keyword or code</label>
+                  <div class="search-bar">
+                    <input
+                      type="search"
+                      id="search-input"
+                      name="q"
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      enterkeyhint="search"
+                      placeholder="e.g., plantar fasciitis, HIV, QA0, U07.1, wheelchair"
+                      required
+                    >
+                    <button type="submit" id="search-submit" class="btn btn-primary">Search</button>
+                  </div>
+                </div>
+
+                <div class="chips" aria-label="Quick search examples">
+                  <span class="hint">Try:</span>
+                  <button type="button" class="chip" data-catalog="icd10" data-query="plantar fasciitis">plantar fasciitis</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-query="HIV">HIV</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-query="QA0">QA0 (modern CDC)</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-query="U07.1">U07.1 (COVID-19)</button>
+                  <button type="button" class="chip" data-catalog="hcpcs" data-query="wheelchair">wheelchair (HCPCS)</button>
+                </div>
+              </form>
+            </search>
+          </div>
+
+          <div id="search-status" class="visually-hidden" role="status" aria-live="polite"></div>
+          <div id="search-error" class="alert-error" hidden></div>
+
+          <div id="search-results-card" class="card" hidden>
+            <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="search-caption">
+              <table>
+                <caption id="search-caption">Search results</caption>
+                <thead id="search-thead"></thead>
+                <tbody id="search-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pagination">
+              <span id="search-page-info"></span>
+              <div class="row-controls">
+                <button type="button" id="search-prev" class="btn btn-secondary btn-sm">Previous</button>
+                <button type="button" id="search-next" class="btn btn-secondary btn-sm">Next</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CLAIM SCRUBBER -->
+      <section role="tabpanel" id="panel-scrubber" aria-labelledby="tab-scrubber" hidden="until-found">
+        <div class="panel-body">
+          <div class="card">
+            <h2>ICD-10-CM + HCPCS Claim Scrubber</h2>
+            <p class="subtitle">Audit a claim for unknown codes, FY 2027 deleted codes, non-billable headers, and pairwise Excludes1 mutual-exclusion conflicts.</p>
+
+            <form id="scrub-form" class="form-grid" aria-label="Single claim scrubber">
+              <div class="field">
+                <label for="scrub-icd10">ICD-10-CM diagnosis codes (comma or semicolon separated)</label>
+                <textarea
+                  id="scrub-icd10"
+                  name="icd10_codes"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="scrub-icd-hint"
+                  placeholder="B20, Z21, Z20, M72.2, M67.A02"
+                ></textarea>
+                <span id="scrub-icd-hint" class="hint">Accepts dotted or dotless codes (e.g., Z206 normalizes to Z20.6).</span>
+              </div>
+
+              <div class="field">
+                <label for="scrub-hcpcs">HCPCS Level II codes (optional, comma or semicolon separated)</label>
+                <input
+                  type="text"
+                  id="scrub-hcpcs"
+                  name="hcpcs_codes"
+                  class="code-input"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="e.g., G0432, K0001"
+                >
+              </div>
+
+              <div class="row-controls">
+                <button type="submit" id="scrub-submit" class="btn btn-primary">Scrub Claim</button>
+                <button type="button" id="load-demo-btn" class="btn btn-secondary">Load Demo Claim (B20, Z21, Z20, M72.2, M67.A02)</button>
+                <button type="button" id="clear-scrub-btn" class="btn btn-secondary">Clear</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="scrub-status" class="visually-hidden" role="status" aria-live="polite"></div>
+          <div id="scrub-error" class="alert-error" hidden></div>
+
+          <div id="scrub-output" class="panel-body" hidden>
+            <div id="scrub-banner" class="banner"></div>
+            <div id="scrub-conflicts-box" class="conflict-box" hidden></div>
+
+            <div class="card">
+              <h3>ICD-10-CM Audit Results</h3>
+              <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="icd-audit-caption">
+                <table>
+                  <caption id="icd-audit-caption">ICD-10-CM per-code validation results</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Code</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">Description</th>
+                      <th scope="col">Findings</th>
+                    </tr>
+                  </thead>
+                  <tbody id="scrub-icd-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id="scrub-hcpcs-card" class="card" hidden>
+              <h3>HCPCS Level II Audit Results</h3>
+              <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="hcpcs-audit-caption">
+                <table>
+                  <caption id="hcpcs-audit-caption">HCPCS per-code validation results</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Code</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">Description</th>
+                      <th scope="col">Findings</th>
+                    </tr>
+                  </thead>
+                  <tbody id="scrub-hcpcs-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CSV UPLOAD & DATA HEALTH -->
+      <section role="tabpanel" id="panel-batch" aria-labelledby="tab-batch" hidden="until-found">
+        <div class="panel-body">
+          <div class="card">
+            <h2>Batch Claims CSV Scrubber</h2>
+            <p class="subtitle">Upload a CSV file containing <code>claim_id</code>, <code>icd10_codes</code> (semicolon or comma separated), and optional <code>hcpcs_codes</code> to audit all claims and download the scrubbed CSV.</p>
+
+            <form id="csv-form" class="form-grid" aria-label="Batch CSV upload">
+              <div class="field">
+                <label for="csv-file">Claims CSV file (max 5 MB)</label>
+                <input type="file" id="csv-file" name="file" accept=".csv,text/csv" required>
+              </div>
+              <div class="row-controls">
+                <button type="submit" id="csv-submit" class="btn btn-primary">Scrub &amp; Download CSV</button>
+              </div>
+            </form>
+
+            <div id="csv-error" class="alert-error" hidden style="margin-block-start: 0.9rem;"></div>
+            <div id="csv-summary" role="status" aria-live="polite" style="margin-block-start: 0.9rem;" hidden></div>
+
+            <div id="csv-preview-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="csv-preview-caption" style="margin-block-start: 0.9rem;" hidden>
+              <table>
+                <caption id="csv-preview-caption">Audited CSV preview</caption>
+                <thead id="csv-preview-thead"></thead>
+                <tbody id="csv-preview-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row-controls" style="justify-content: space-between; margin-block-end: 0.9rem;">
+              <div>
+                <h2 style="margin: 0;">Live Data Health &amp; Catalog Status</h2>
+                <p class="subtitle" style="margin: 0.2rem 0 0;">Pulled live from <code>/health</code> and <code>/v1/health/quality</code>.</p>
+              </div>
+              <button type="button" id="refresh-health-btn" class="btn btn-secondary btn-sm">Refresh Health</button>
+            </div>
+
+            <div id="health-error" class="alert-error" hidden></div>
+
+            <div id="health-content" class="panel-body">
+              <div class="stats-grid" id="health-stats"></div>
+              <div class="two-col">
+                <div>
+                  <h3>Quality Score Breakdown</h3>
+                  <div class="progress-list" id="health-breakdown"></div>
+                </div>
+                <div>
+                  <h3>Table Row Counts</h3>
+                  <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="counts-caption">
+                    <table>
+                      <caption id="counts-caption">SQLite table row counts</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Table</th>
+                          <th scope="col">Rows</th>
+                        </tr>
+                      </thead>
+                      <tbody id="health-counts-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="code-detail-dialog" aria-labelledby="detail-dialog-title">
+    <div class="dialog-head">
+      <div>
+        <h2 id="detail-dialog-title">Code Details</h2>
+        <div id="detail-dialog-badges" class="badge-group" style="margin-block-start: 0.35rem;"></div>
+      </div>
+      <button type="button" id="detail-dialog-close" class="btn btn-secondary btn-sm" aria-label="Close code details">Close</button>
+    </div>
+    <div id="detail-dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <footer class="site-footer">
+    <div class="container">
+      Self-contained local UI · Zero external CDN dependencies · Powered by FastAPI &amp; SQLite FTS5
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const PAGE_SIZE = 20;
+      let searchState = { catalog: "icd10", q: "", billableOnly: false, offset: 0, total: 0 };
+      let healthLoaded = false;
+
+      // Utility DOM helpers (safe textContent only; never interpolate untrusted HTML)
+      function el(tag, attrs = {}, children = []) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (v === null || v === undefined || v === false) continue;
+          if (k === "className") {
+            node.className = v;
+          } else if (k === "text") {
+            node.textContent = String(v);
+          } else if (v === true) {
+            node.setAttribute(k, "");
+          } else {
+            node.setAttribute(k, String(v));
+          }
+        }
+        for (const child of children) {
+          if (child === null || child === undefined) continue;
+          node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+        }
+        return node;
+      }
+
+      function badge(text, variant) {
+        return el("span", { className: `badge badge-${variant}`, text });
+      }
+
+      function showError(targetId, message) {
+        const box = document.getElementById(targetId);
+        if (!message) {
+          box.hidden = true;
+          box.textContent = "";
+          return;
+        }
+        box.textContent = message;
+        box.hidden = false;
+      }
+
+      // Tabs with accessible keyboard navigation and hidden="until-found" support
+      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+      function selectTab(targetTab, { moveFocus = false } = {}) {
+        const targetIndex = tabs.indexOf(targetTab);
+        if (targetIndex === -1) return;
+
+        tabs.forEach((tab, idx) => {
+          const active = idx === targetIndex;
+          tab.setAttribute("aria-selected", active ? "true" : "false");
+          tab.tabIndex = active ? 0 : -1;
+          const panel = panels[idx];
+          if (active) {
+            panel.hidden = false;
+            panel.tabIndex = 0;
+          } else {
+            panel.hidden = "until-found";
+            panel.removeAttribute("tabindex");
+          }
+        });
+
+        if (moveFocus) {
+          targetTab.focus();
+        }
+        targetTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+        if (targetTab.id === "tab-batch" && !healthLoaded) {
+          loadHealth();
+        }
+      }
+
+      tabs.forEach((tab, idx) => {
+        tab.addEventListener("click", () => selectTab(tab));
+        tab.addEventListener("keydown", (e) => {
+          let nextIdx = null;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = tabs.length - 1;
+          if (nextIdx !== null) {
+            e.preventDefault();
+            selectTab(tabs[nextIdx], { moveFocus: true });
+          }
+        });
+      });
+
+      panels.forEach((panel, idx) => {
+        panel.addEventListener("beforematch", () => {
+          selectTab(tabs[idx]);
+        });
+      });
+
+      // Code Search
+      const searchForm = document.getElementById("search-form");
+      const searchInput = document.getElementById("search-input");
+      const billableOnlyCheck = document.getElementById("billable-only");
+      const billableWrap = document.getElementById("billable-toggle-wrap");
+      const searchResultsCard = document.getElementById("search-results-card");
+      const searchThead = document.getElementById("search-thead");
+      const searchTbody = document.getElementById("search-tbody");
+      const searchCaption = document.getElementById("search-caption");
+      const searchPageInfo = document.getElementById("search-page-info");
+      const searchPrev = document.getElementById("search-prev");
+      const searchNext = document.getElementById("search-next");
+      const searchStatus = document.getElementById("search-status");
+      const searchSubmit = document.getElementById("search-submit");
+
+      function getSelectedCatalog() {
+        const checked = document.querySelector('input[name="catalog"]:checked');
+        return checked ? checked.value : "icd10";
+      }
+
+      document.querySelectorAll('input[name="catalog"]').forEach((radio) => {
+        radio.addEventListener("change", () => {
+          billableWrap.hidden = getSelectedCatalog() !== "icd10";
+        });
+      });
+
+      document.querySelectorAll(".chip[data-query]").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const cat = chip.dataset.catalog;
+          const radio = document.querySelector(`input[name="catalog"][value="${cat}"]`);
+          if (radio) radio.checked = true;
+          billableWrap.hidden = cat !== "icd10";
+          searchInput.value = chip.dataset.query;
+          runSearch(0);
+        });
+      });
+
+      searchForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        runSearch(0);
+      });
+
+      searchPrev.addEventListener("click", () => {
+        const nextOffset = Math.max(0, searchState.offset - PAGE_SIZE);
+        runSearch(nextOffset);
+      });
+
+      searchNext.addEventListener("click", () => {
+        if (searchState.offset + PAGE_SIZE < searchState.total) {
+          runSearch(searchState.offset + PAGE_SIZE);
+        }
+      });
+
+      async function runSearch(offset) {
+        const q = searchInput.value.trim();
+        if (!q) return;
+        const catalog = getSelectedCatalog();
+        const billableOnly = billableOnlyCheck.checked;
+        searchState = { catalog, q, billableOnly, offset, total: 0 };
+
+        showError("search-error", "");
+        searchSubmit.disabled = true;
+
+        try {
+          let url;
+          if (catalog === "icd10") {
+            const params = new URLSearchParams({
+              q,
+              billable_only: String(billableOnly),
+              limit: String(PAGE_SIZE),
+              offset: String(offset),
+            });
+            url = `/v1/icd10/search?${params}`;
+          } else {
+            const params = new URLSearchParams({
+              q,
+              limit: String(PAGE_SIZE),
+              offset: String(offset),
+            });
+            url = `/v1/hcpcs/search?${params}`;
+          }
+
+          const resp = await fetch(url);
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data?.detail?.message || `Search failed (HTTP ${resp.status}).`);
+          }
+
+          searchState.total = data.total;
+          renderSearchResults(catalog, data);
+        } catch (err) {
+          searchResultsCard.hidden = true;
+          showError("search-error", err.message);
+        } finally {
+          searchSubmit.disabled = false;
+        }
+      }
+
+      function renderSearchResults(catalog, data) {
+        searchThead.replaceChildren();
+        searchTbody.replaceChildren();
+
+        if (catalog === "icd10") {
+          searchCaption.textContent = `ICD-10-CM FY 2027 matches for "${data.query}" (${data.total.toLocaleString()} total)`;
+          searchThead.appendChild(
+            el("tr", {}, [
+              el("th", { scope: "col", text: "Code" }),
+              el("th", { scope: "col", text: "Status" }),
+              el("th", { scope: "col", text: "Description" }),
+              el("th", { scope: "col", text: "Clinical Rules" }),
+              el("th", { scope: "col", text: "Details" }),
+            ])
+          );
+          if (data.results.length === 0) {
+            searchTbody.appendChild(
+              el("tr", {}, [
+                el("td", { colspan: "5", className: "empty-state", text: "No matching ICD-10-CM codes found." }),
+              ])
+            );
+          } else {
+            for (const row of data.results) {
+              const ruleBadges = [];
+              if (row.excludes1 && row.excludes1.trim()) {
+                ruleBadges.push(badge("Excludes1", "ex1"));
+              }
+              if (row.excludes2 && row.excludes2.trim()) {
+                ruleBadges.push(badge("Excludes2", "info"));
+              }
+              if (ruleBadges.length === 0) {
+                ruleBadges.push(el("span", { className: "hint", text: "—" }));
+              }
+
+              const detailBtn = el("button", {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                text: "Inspect",
+                "aria-label": `Inspect rules for ${row.code}`,
+              });
+              detailBtn.addEventListener("click", () => openCodeDetail(row.code));
+
+              searchTbody.appendChild(
+                el("tr", {}, [
+                  el("th", { scope: "row", text: row.code }),
+                  el("td", { "data-label": "Status" }, [
+                    row.is_billable ? badge("Billable", "ok") : badge("Header", "warn"),
+                  ]),
+                  el("td", { "data-label": "Description", text: row.long_description || row.short_description }),
+                  el("td", { "data-label": "Clinical Rules" }, [
+                    el("div", { className: "badge-group" }, ruleBadges),
+                  ]),
+                  el("td", { "data-label": "Details" }, [detailBtn]),
+                ])
+              );
+            }
+          }
+        } else {
+          searchCaption.textContent = `HCPCS Level II matches for "${data.query}" (${data.total.toLocaleString()} total)`;
+          searchThead.appendChild(
+            el("tr", {}, [
+              el("th", { scope: "col", text: "Code" }),
+              el("th", { scope: "col", text: "Description" }),
+              el("th", { scope: "col", text: "Updated" }),
+            ])
+          );
+          if (data.results.length === 0) {
+            searchTbody.appendChild(
+              el("tr", {}, [
+                el("td", { colspan: "3", className: "empty-state", text: "No matching HCPCS codes found." }),
+              ])
+            );
+          } else {
+            for (const row of data.results) {
+              searchTbody.appendChild(
+                el("tr", {}, [
+                  el("th", { scope: "row", text: row.code }),
+                  el("td", { "data-label": "Description", text: row.description }),
+                  el("td", { "data-label": "Updated", className: "mono", text: (row.fetched_at || "").slice(0, 10) }),
+                ])
+              );
+            }
+          }
+        }
+
+        const start = data.total === 0 ? 0 : data.offset + 1;
+        const end = Math.min(data.offset + data.results.length, data.total);
+        searchPageInfo.textContent = `Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${data.total.toLocaleString()}`;
+        searchPrev.disabled = data.offset <= 0;
+        searchNext.disabled = data.offset + PAGE_SIZE >= data.total;
+        searchResultsCard.hidden = false;
+        searchStatus.textContent = `Found ${data.total} results for ${data.query}.`;
+      }
+
+      // Code Detail Modal Dialog
+      const detailDialog = document.getElementById("code-detail-dialog");
+      const detailTitle = document.getElementById("detail-dialog-title");
+      const detailBadges = document.getElementById("detail-dialog-badges");
+      const detailBody = document.getElementById("detail-dialog-body");
+      document.getElementById("detail-dialog-close").addEventListener("click", () => detailDialog.close());
+
+      async function openCodeDetail(code) {
+        detailTitle.textContent = code;
+        detailBadges.replaceChildren();
+        detailBody.replaceChildren(el("p", { className: "hint", text: "Loading FY 2027 rules…" }));
+        detailDialog.showModal();
+
+        try {
+          const resp = await fetch(`/v1/icd10/${encodeURIComponent(code)}`);
+          const d = await resp.json();
+          if (!resp.ok) {
+            throw new Error(d?.detail?.message || `Failed to load ${code}`);
+          }
+          detailTitle.textContent = `${d.code}`;
+          detailBadges.appendChild(d.is_billable ? badge("Billable", "ok") : badge("Non-Billable Header", "warn"));
+          if (d.excludes1) detailBadges.appendChild(badge("Excludes1", "ex1"));
+          if (d.excludes2) detailBadges.appendChild(badge("Excludes2", "info"));
+
+          const blocks = [
+            ["Long Description", d.long_description],
+            ["Chapter", d.chapter_desc],
+            ["Includes", d.includes],
+            ["Inclusion Terms", d.inclusion_terms],
+            ["Excludes1 (Mutually Exclusive)", d.excludes1],
+            ["Excludes2 (Not Included Here)", d.excludes2],
+            ["Code First", d.code_first],
+            ["Use Additional Code", d.use_additional_code],
+          ];
+
+          detailBody.replaceChildren();
+          for (const [label, value] of blocks) {
+            if (!value || !String(value).trim()) continue;
+            detailBody.appendChild(
+              el("div", { className: "detail-block" }, [
+                el("h3", { text: label }),
+                el("p", { text: value }),
+              ])
+            );
+          }
+
+          if (Array.isArray(d.fy2027_changes) && d.fy2027_changes.length > 0) {
+            const list = el("ul", { className: "issue-list" });
+            for (const ch of d.fy2027_changes) {
+              const variant = ch.change_type === "DELETED" ? "error" : ch.change_type === "ADDED" ? "ok" : "warn";
+              list.appendChild(
+                el("li", { className: "issue-item" }, [
+                  badge(ch.change_type, variant),
+                  el("span", { text: ch.description || ch.section_context }),
+                ])
+              );
+            }
+            detailBody.appendChild(
+              el("div", { className: "detail-block" }, [
+                el("h3", { text: "FY 2027 Change Log" }),
+                list,
+              ])
+            );
+          }
+        } catch (err) {
+          detailBody.replaceChildren(el("div", { className: "alert-error", text: err.message }));
+        }
+      }
+
+      // Claim Scrubber
+      const scrubForm = document.getElementById("scrub-form");
+      const scrubIcdInput = document.getElementById("scrub-icd10");
+      const scrubHcpcsInput = document.getElementById("scrub-hcpcs");
+      const scrubSubmit = document.getElementById("scrub-submit");
+      const scrubOutput = document.getElementById("scrub-output");
+      const scrubBanner = document.getElementById("scrub-banner");
+      const scrubConflictsBox = document.getElementById("scrub-conflicts-box");
+      const scrubIcdTbody = document.getElementById("scrub-icd-tbody");
+      const scrubHcpcsCard = document.getElementById("scrub-hcpcs-card");
+      const scrubHcpcsTbody = document.getElementById("scrub-hcpcs-tbody");
+      const scrubStatus = document.getElementById("scrub-status");
+
+      function parseCodes(raw) {
+        return raw.split(/[;,]+/).map((s) => s.trim()).filter(Boolean);
+      }
+
+      document.getElementById("load-demo-btn").addEventListener("click", () => {
+        scrubIcdInput.value = "B20, Z21, Z20, M72.2, M67.A02";
+        scrubHcpcsInput.value = "";
+        runClaimScrub();
+      });
+
+      document.getElementById("clear-scrub-btn").addEventListener("click", () => {
+        scrubIcdInput.value = "";
+        scrubHcpcsInput.value = "";
+        scrubOutput.hidden = true;
+        showError("scrub-error", "");
+      });
+
+      scrubForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        runClaimScrub();
+      });
+
+      async function runClaimScrub() {
+        const icd10Codes = parseCodes(scrubIcdInput.value);
+        const hcpcsCodes = parseCodes(scrubHcpcsInput.value);
+        showError("scrub-error", "");
+
+        if (icd10Codes.length === 0 && hcpcsCodes.length === 0) {
+          scrubOutput.hidden = true;
+          showError("scrub-error", "Enter at least one ICD-10-CM or HCPCS code to scrub.");
+          scrubIcdInput.focus();
+          return;
+        }
+
+        scrubSubmit.disabled = true;
+        try {
+          const resp = await fetch("/v1/claims/scrub", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ icd10_codes: icd10Codes, hcpcs_codes: hcpcsCodes }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data?.detail?.message || `Scrub failed (HTTP ${resp.status}).`);
+          }
+          renderScrubReport(data);
+        } catch (err) {
+          scrubOutput.hidden = true;
+          showError("scrub-error", err.message);
+        } finally {
+          scrubSubmit.disabled = false;
+        }
+      }
+
+      function ruleBadge(rule) {
+        if (rule === "EXCLUDES1_CONFLICT") return badge(rule, "ex1");
+        if (rule === "NON_BILLABLE_HEADER") return badge(rule, "warn");
+        return badge(rule, "error");
+      }
+
+      function renderScrubReport(report) {
+        const passed = report.claim_status === "PASS";
+        scrubBanner.className = `banner ${passed ? "banner-pass" : "banner-fail"}`;
+        scrubBanner.replaceChildren(
+          el("div", { className: "banner-title" }, [
+            badge(passed ? "✓ PASS" : "✕ FAIL", passed ? "ok" : "error"),
+            el("span", { text: passed ? "Claim passed all coding checks" : `Claim failed with ${report.error_count} error(s)` }),
+          ]),
+          el("div", { className: "badge-group" }, [
+            badge(`${report.icd10_codes.length} ICD-10`, "info"),
+            badge(`${report.hcpcs_codes.length} HCPCS`, "info"),
+            badge(`${report.conflicts.length} Excludes1 conflict(s)`, report.conflicts.length > 0 ? "ex1" : "ok"),
+          ])
+        );
+
+        // Excludes1 conflict alert cards
+        scrubConflictsBox.replaceChildren();
+        if (report.conflicts.length > 0) {
+          const list = el("ul", { className: "conflict-list" });
+          for (const c of report.conflicts) {
+            list.appendChild(el("li", { text: c.message }));
+          }
+          scrubConflictsBox.appendChild(el("h3", { text: "⚠ Mutually Exclusive Excludes1 Conflict Alert" }));
+          scrubConflictsBox.appendChild(list);
+          scrubConflictsBox.hidden = false;
+        } else {
+          scrubConflictsBox.hidden = true;
+        }
+
+        // ICD-10 results table
+        scrubIcdTbody.replaceChildren();
+        if (report.icd10_results.length === 0) {
+          scrubIcdTbody.appendChild(
+            el("tr", {}, [el("td", { colspan: "5", className: "empty-state", text: "No ICD-10-CM codes submitted." })])
+          );
+        } else {
+          for (const r of report.icd10_results) {
+            const statusBadges = [];
+            if (r.deleted_fy2027) statusBadges.push(badge("Deleted FY27", "error"));
+            if (!r.valid && !r.deleted_fy2027) statusBadges.push(badge("Unknown", "error"));
+            else if (r.is_billable === true) statusBadges.push(badge("Billable", "ok"));
+            else if (r.is_billable === false && !r.deleted_fy2027) statusBadges.push(badge("Header", "warn"));
+            else if (r.is_billable === false && r.deleted_fy2027) statusBadges.push(badge("Now Header", "warn"));
+
+            const findingsCell = r.issues.length === 0
+              ? badge("No issues", "ok")
+              : el("ul", { className: "issue-list" }, r.issues.map((iss) =>
+                  el("li", { className: "issue-item" }, [
+                    ruleBadge(iss.rule),
+                    el("span", { text: iss.message }),
+                  ])
+                ));
+
+            scrubIcdTbody.appendChild(
+              el("tr", {}, [
+                el("th", { scope: "row", text: r.normalized_code }),
+                el("td", { "data-label": "Status" }, [el("div", { className: "badge-group" }, statusBadges)]),
+                el("td", { "data-label": "Severity" }, [
+                  badge(r.severity, r.severity === "OK" ? "ok" : "error"),
+                ]),
+                el("td", { "data-label": "Description", text: r.description || "—" }),
+                el("td", { "data-label": "Findings" }, [findingsCell]),
+              ])
+            );
+          }
+        }
+
+        // HCPCS results table
+        scrubHcpcsTbody.replaceChildren();
+        if (report.hcpcs_results.length > 0) {
+          for (const r of report.hcpcs_results) {
+            const findingsCell = r.issues.length === 0
+              ? badge("Valid HCPCS", "ok")
+              : el("ul", { className: "issue-list" }, r.issues.map((iss) =>
+                  el("li", { className: "issue-item" }, [
+                    ruleBadge(iss.rule),
+                    el("span", { text: iss.message }),
+                  ])
+                ));
+            scrubHcpcsTbody.appendChild(
+              el("tr", {}, [
+                el("th", { scope: "row", text: r.normalized_code }),
+                el("td", { "data-label": "Severity" }, [badge(r.severity, r.severity === "OK" ? "ok" : "error")]),
+                el("td", { "data-label": "Description", text: r.description || "—" }),
+                el("td", { "data-label": "Findings" }, [findingsCell]),
+              ])
+            );
+          }
+          scrubHcpcsCard.hidden = false;
+        } else {
+          scrubHcpcsCard.hidden = true;
+        }
+
+        scrubOutput.hidden = false;
+        scrubStatus.textContent = `Claim status ${report.claim_status}, ${report.error_count} error(s), ${report.conflicts.length} conflict(s).`;
+      }
+
+      // CSV Parsing (RFC 4180 compliant minimal parser for safe preview)
+      function parseCsv(text) {
+        const rows = [];
+        let row = [];
+        let field = "";
+        let inQuotes = false;
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i];
+          const next = text[i + 1];
+          if (inQuotes) {
+            if (ch === '"' && next === '"') {
+              field += '"';
+              i++;
+            } else if (ch === '"') {
+              inQuotes = false;
+            } else {
+              field += ch;
+            }
+          } else if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ",") {
+            row.push(field);
+            field = "";
+          } else if (ch === "\r" && next === "\n") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+            i++;
+          } else if (ch === "\n" || ch === "\r") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+          } else {
+            field += ch;
+          }
+        }
+        if (field.length > 0 || row.length > 0) {
+          row.push(field);
+          rows.push(row);
+        }
+        return rows.filter((r) => r.some((cell) => cell !== ""));
+      }
+
+      // CSV Upload Handler
+      const csvForm = document.getElementById("csv-form");
+      const csvFileInput = document.getElementById("csv-file");
+      const csvSubmit = document.getElementById("csv-submit");
+      const csvSummary = document.getElementById("csv-summary");
+      const csvPreviewWrap = document.getElementById("csv-preview-wrap");
+      const csvPreviewThead = document.getElementById("csv-preview-thead");
+      const csvPreviewTbody = document.getElementById("csv-preview-tbody");
+
+      csvForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        showError("csv-error", "");
+        csvSummary.hidden = true;
+        csvPreviewWrap.hidden = true;
+
+        const file = csvFileInput.files && csvFileInput.files[0];
+        if (!file) {
+          showError("csv-error", "Please choose a CSV file first.");
+          return;
+        }
+
+        csvSubmit.disabled = true;
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          const resp = await fetch("/v1/claims/scrub-csv", { method: "POST", body: fd });
+          if (!resp.ok) {
+            const errData = await resp.json().catch(() => null);
+            throw new Error(errData?.detail?.message || `Upload failed (HTTP ${resp.status}).`);
+          }
+
+          const csvText = await resp.text();
+          const disposition = resp.headers.get("Content-Disposition") || "";
+          const nameMatch = disposition.match(/filename="([^"]+)"/i);
+          const downloadName = nameMatch ? nameMatch[1] : `scrubbed_${file.name}`;
+
+          // Trigger browser download
+          const blob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const link = el("a", { href: url, download: downloadName });
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          URL.revokeObjectURL(url);
+
+          // Render inline preview safely
+          const parsed = parseCsv(csvText);
+          if (parsed.length > 0) {
+            const headers = parsed[0];
+            const dataRows = parsed.slice(1);
+            const statusCol = headers.indexOf("claim_status");
+            const passCount = statusCol >= 0 ? dataRows.filter((r) => r[statusCol] === "PASS").length : 0;
+            const failCount = dataRows.length - passCount;
+
+            csvSummary.replaceChildren(
+              el("div", { className: "badge-group" }, [
+                badge(`Downloaded ${downloadName}`, "info"),
+                badge(`${dataRows.length} claims`, "info"),
+                badge(`${passCount} PASS`, "ok"),
+                badge(`${failCount} FAIL`, failCount > 0 ? "error" : "ok"),
+              ])
+            );
+            csvSummary.hidden = false;
+
+            csvPreviewThead.replaceChildren(
+              el("tr", {}, headers.map((h) => el("th", { scope: "col", text: h })))
+            );
+            csvPreviewTbody.replaceChildren();
+            for (const row of dataRows.slice(0, 50)) {
+              const cells = headers.map((h, colIdx) => {
+                const val = row[colIdx] || "";
+                if (colIdx === 0) return el("th", { scope: "row", text: val });
+                if (h === "claim_status") {
+                  return el("td", { "data-label": h }, [
+                    badge(val, val === "PASS" ? "ok" : "error"),
+                  ]);
+                }
+                return el("td", { "data-label": h, text: val || "—" });
+              });
+              csvPreviewTbody.appendChild(el("tr", {}, cells));
+            }
+            csvPreviewWrap.hidden = false;
+          }
+        } catch (err) {
+          showError("csv-error", err.message);
+        } finally {
+          csvSubmit.disabled = false;
+        }
+      });
+
+      // Live Data Health & Row Counts
+      const headerHealthBadge = document.getElementById("header-health-badge");
+      const refreshHealthBtn = document.getElementById("refresh-health-btn");
+      const healthStats = document.getElementById("health-stats");
+      const healthBreakdown = document.getElementById("health-breakdown");
+      const healthCountsTbody = document.getElementById("health-counts-tbody");
+
+      refreshHealthBtn.addEventListener("click", () => loadHealth(true));
+
+      async function loadHealth(force = false) {
+        if (healthLoaded && !force) return;
+        showError("health-error", "");
+        refreshHealthBtn.disabled = true;
+
+        try {
+          const [healthResp, qualityResp] = await Promise.all([
+            fetch("/health"),
+            fetch("/v1/health/quality"),
+          ]);
+          const healthData = await healthResp.json();
+          const qualityData = qualityResp.ok ? await qualityResp.json() : null;
+
+          if (healthData.status === "ok" && qualityData) {
+            const score = Number(qualityData.health_score);
+            const variant = score >= 90 ? "ok" : score >= 70 ? "warn" : "error";
+            headerHealthBadge.className = `badge badge-${variant}`;
+            headerHealthBadge.textContent = `Health ${score.toFixed(1)}/100`;
+          } else {
+            headerHealthBadge.className = "badge badge-warn";
+            headerHealthBadge.textContent = `DB: ${healthData.status}`;
+          }
+
+          healthStats.replaceChildren();
+          healthBreakdown.replaceChildren();
+          healthCountsTbody.replaceChildren();
+
+          const counts = healthData.table_counts || {};
+          for (const [tableName, count] of Object.entries(counts)) {
+            healthCountsTbody.appendChild(
+              el("tr", {}, [
+                el("th", { scope: "row", text: tableName }),
+                el("td", { "data-label": "Rows", className: "mono", text: Number(count).toLocaleString() }),
+              ])
+            );
+          }
+
+          if (qualityData) {
+            const fi = qualityData.format_integrity.icd10_fy2027_rules;
+            healthStats.appendChild(
+              el("div", { className: "stat-tile" }, [
+                el("div", { className: "stat-label", text: "Health Score" }),
+                el("div", { className: "stat-value", text: `${Number(qualityData.health_score).toFixed(2)} / 100` }),
+              ])
+            );
+            healthStats.appendChild(
+              el("div", { className: "stat-tile" }, [
+                el("div", { className: "stat-label", text: "ICD-10 Invalid" }),
+                el("div", { className: "stat-value", text: String(fi.invalid) }),
+              ])
+            );
+            healthStats.appendChild(
+              el("div", { className: "stat-tile" }, [
+                el("div", { className: "stat-label", text: "ICD-10 FY 2027" }),
+                el("div", { className: "stat-value", text: Number(fi.total).toLocaleString() }),
+              ])
+            );
+            healthStats.appendChild(
+              el("div", { className: "stat-tile" }, [
+                el("div", { className: "stat-label", text: "HCPCS Codes" }),
+                el("div", { className: "stat-value", text: Number(counts.hcpcs_billing || 0).toLocaleString() }),
+              ])
+            );
+
+            const sb = qualityData.score_breakdown;
+            const metrics = [
+              ["Format Integrity", sb.format_integrity.score, sb.format_integrity.max],
+              ["Completeness", sb.completeness.score, sb.completeness.max],
+              ["Crosswalk Resolution", sb.crosswalk_resolution.score, sb.crosswalk_resolution.max],
+              ["Catalog Coverage", sb.catalog_coverage.score, sb.catalog_coverage.max],
+            ];
+            for (const [label, value, max] of metrics) {
+              healthBreakdown.appendChild(
+                el("div", { className: "progress-row" }, [
+                  el("div", { className: "progress-head" }, [
+                    el("span", { text: label }),
+                    el("span", { className: "mono", text: `${Number(value).toFixed(2)} / ${Number(max).toFixed(0)}` }),
+                  ]),
+                  el("progress", { value: String(value), max: String(max) }),
+                ])
+              );
+            }
+          } else {
+            showError("health-error", "Quality report unavailable because the SQLite database is not initialized.");
+          }
+
+          healthLoaded = true;
+        } catch (err) {
+          headerHealthBadge.className = "badge badge-error";
+          headerHealthBadge.textContent = "Health check failed";
+          showError("health-error", err.message);
+        } finally {
+          refreshHealthBtn.disabled = false;
+        }
+      }
+
+      // Initial lightweight health fetch for header badge
+      loadHealth();
+    })();
+  </script>
+</body>
+</html>
