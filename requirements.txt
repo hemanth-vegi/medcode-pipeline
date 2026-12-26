@@ -1,7 +1,8 @@
 requests==2.32.3
 beautifulsoup4==4.12.3
 pytest==8.3.5
-fastapi==0.115.6
+fastapi==0.168.5
+starlette==1.11.2
 uvicorn[standard]==0.34.0
 httpx==0.28.1
 python-multipart==0.0.37

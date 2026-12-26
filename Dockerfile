@@ -7,7 +7,12 @@ WORKDIR /build
 COPY requirements.txt .
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
+    && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
+    && /opt/venv/bin/pip uninstall -y pip setuptools wheel \
+    && rm -rf /opt/venv/lib/python3.11/site-packages/pkg_resources* \
+              /opt/venv/lib/python3.11/site-packages/setuptools* \
+              /opt/venv/lib/python3.11/site-packages/wheel* \
+              /opt/venv/lib/python3.11/site-packages/pip*
 
 FROM python:3.11-slim AS runtime
 
@@ -20,7 +25,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
     MEDCODE_DB_PATH=/app/data/medical_coding.db
 
-RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
+RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser \
+    && rm -rf /usr/local/lib/python3.11/ensurepip \
+              /usr/local/lib/python3.11/site-packages/pip* \
+              /usr/local/lib/python3.11/site-packages/setuptools* \
+              /usr/local/lib/python3.11/site-packages/wheel* \
+              /usr/local/lib/python3.11/site-packages/pkg_resources* \
+              /usr/local/bin/pip* \
+              /usr/local/bin/wheel*
 
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
