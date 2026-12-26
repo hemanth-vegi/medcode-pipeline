@@ -24,6 +24,7 @@ medcode-pipeline/
 ├── api/
 │   ├── __init__.py
 │   ├── app.py           # FastAPI validation, HCPCS, Claim Scrubber, FTS5, /metrics & Web UI
+│   ├── mcp_server.py    # Deterministic MCP server (7 tools, 2 resources, read-only SQLite)
 │   ├── observability.py # OpenTelemetry tracing, JSON logging & Prometheus metrics
 │   └── static/
 │       └── index.html   # Self-contained 3-tab dashboard (zero CDN / build step)
@@ -50,6 +51,7 @@ medcode-pipeline/
 │   ├── test_cdc_fy2027.py
 │   ├── test_harvester.py
 │   ├── test_hcpcs_bulk.py
+│   ├── test_mcp_server.py
 │   ├── test_observability.py
 │   ├── test_quality.py
 │   └── test_scrubber.py
@@ -65,6 +67,7 @@ medcode-pipeline/
 ├── .dockerignore
 ├── docker-compose.yml   # Mounts ./data:/app/data:ro
 ├── main.py              # CLI entry point
+├── mcp_config.example.json # Ready-to-copy stdio MCP host config (Claude, VS Code, Cursor)
 ├── pyproject.toml       # Ruff 0.9+ lint, format, and security rules
 ├── pytest.ini           # Enables bare `pytest -v` in PowerShell and CI
 ├── requirements.txt
@@ -208,6 +211,44 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/v1/claims/scrub -Conte
 # FTS5 billable search
 Invoke-RestMethod "http://127.0.0.1:8000/v1/icd10/search?q=plantar+fasciitis&billable_only=true"
 ```
+
+## MCP Server (AI Agent Guardrails)
+
+`api/mcp_server.py` exposes `medcode-pipeline` as a deterministic **Model Context Protocol (MCP)** server built on the official MCP Python SDK v2 (`mcp.server.MCPServer`). It gives LLMs and agent workflows grounded, zero-hallucination clinical code lookups, FY 2027 change tracking, pairwise `Excludes1` conflict detection, and dataset health checks—all backed by strictly read-only SQLite access (`mode=ro`) with zero writes to `stdout` under `stdio` transport.
+
+### Exposed Tools (7)
+
+| Tool | Description |
+| --- | --- |
+| `lookup_icd10(code)` | Normalizes dotted/dotless codes (e.g., `Z206` → `Z20.6`) and returns full FY 2027 rules (`billable`, `short_desc`, `long_desc`, `excludes1`, `excludes2`, `includes`, `code_first`, `use_additional_code`) |
+| `search_icd10(query, billable_only=False, limit=10)` | Fast SQLite FTS5 BM25 search across 98k+ FY 2027 ICD-10-CM rules (`limit` clamped to `1..50`) |
+| `scrub_claim(icd10_codes, hcpcs_codes=None)` | Runs `scraper.scrubber.scrub_claim` and returns `claim_status` (`PASS`/`FAIL`), `error_count`, `issues`, `conflicts` (`Excludes1`), `icd10_results`, and `hcpcs_results` |
+| `lookup_hcpcs(code)` | Exact lookup against all 8,769 HCPCS Level II billing codes |
+| `search_hcpcs(query, limit=10)` | Keyword/code-prefix search across HCPCS Level II billing codes (`limit` clamped to `1..50`) |
+| `search_fy2027_changes(change_type=None, query=None, limit=20)` | Filters the 293 official CDC FY 2027 `ADDED`/`DELETED`/`REVISED` code changes |
+| `get_dataset_health()` | Returns live table counts, `health_report.json` score/status, and `sync_metadata.json` freshness/status (missing-file safe) |
+
+### Exposed Resources (2)
+
+| URI | MIME Type | Description |
+| --- | --- | --- |
+| `medcode://health` | `application/json` | JSON summary of dataset row counts, health score, and latest sync status |
+| `medcode://icd10/{code}` | `application/json` | JSON representation of the FY 2027 ICD-10-CM rule for `{code}` |
+
+### Running the MCP Server
+
+```powershell
+# Default stdio transport (for local MCP hosts — Claude Desktop, VS Code, Cursor, Vega-IDE)
+python -m api.mcp_server
+
+# Streamable HTTP transport (for remote or shared agent hosts)
+python -m api.mcp_server --transport streamable-http --host 127.0.0.1 --port 8001
+
+# Optional SQLite database path override
+python -m api.mcp_server --db-path C:\path\to\medical_coding.db
+```
+
+Copy [`mcp_config.example.json`](mcp_config.example.json) into your MCP client configuration (compatible with Claude Desktop, VS Code, Cursor, and Vega-IDE) to register `medcode-pipeline` over `stdio` with `MEDCODE_DB_PATH` configured.
 
 ## Docker
 

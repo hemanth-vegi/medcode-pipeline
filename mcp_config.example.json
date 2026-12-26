@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "medcode-pipeline": {
+      "command": "python",
+      "args": ["-m", "api.mcp_server"],
+      "cwd": "C:/medcode-pipeline",
+      "env": {
+        "MEDCODE_DB_PATH": "C:/medcode-pipeline/data/medical_coding.db"
+      }
+    }
+  }
+}
