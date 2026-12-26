@@ -226,6 +226,67 @@
           "legendFormat": "Health Score"
         }
       ]
+    },
+    {
+      "id": 8,
+      "title": "ETL Last Sync Status & Duration",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 23 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Sync Status" },
+            "properties": [
+              { "id": "unit", "value": "none" },
+              { "id": "decimals", "value": 0 },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": { "text": "ABORTED / NONE", "color": "red" },
+                      "1": { "text": "SUCCESS", "color": "green" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Sync Duration" },
+            "properties": [
+              { "id": "unit", "value": "s" },
+              { "id": "decimals", "value": 2 }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "medcode_etl_last_sync_success",
+          "legendFormat": "Sync Status"
+        },
+        {
+          "refId": "B",
+          "expr": "medcode_etl_last_sync_duration_seconds",
+          "legendFormat": "Sync Duration"
+        }
+      ]
     }
   ]
 }

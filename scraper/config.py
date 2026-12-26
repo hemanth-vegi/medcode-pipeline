@@ -8,6 +8,7 @@ RAW_FY2027_DIR = DATA_DIR / "raw" / "fy2027"
 RAW_HCPCS_DIR = DATA_DIR / "raw" / "hcpcs"
 DEFAULT_DB_PATH = DATA_DIR / "medical_coding.db"
 HEALTH_REPORT_PATH = DATA_DIR / "health_report.json"
+SYNC_METADATA_PATH = DATA_DIR / "sync_metadata.json"
 
 CDC_FY2027_BASE_URL = "https://ftp.cdc.gov/pub/health_statistics/nchs/publications/ICD10CM/2027/"
 CDC_FY2027_ARCHIVES = {

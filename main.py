@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sqlite3
 import sys
 from pathlib import Path
 
+from scraper.atomic_sync import rollback_database, run_atomic_sync
 from scraper.cdc_fy2027 import sync_fy2027
 from scraper.config import (
     DATA_DIR,
@@ -116,6 +118,34 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--atomic-sync",
+        action="store_true",
+        help=(
+            "Build a staging SQLite DB, enforce the Data Quality Gate, atomically swap "
+            "into the live DB with .bak backup, export CSVs, and write sync_metadata.json."
+        ),
+    )
+    parser.add_argument(
+        "--min-health-score",
+        type=float,
+        default=100.0,
+        help="Minimum health score (0-100) required for --atomic-sync to swap (default: 100.0).",
+    )
+    parser.add_argument(
+        "--max-row-drop-pct",
+        type=float,
+        default=5.0,
+        help=(
+            "Maximum allowed percentage row drop vs. previous live DB before --atomic-sync "
+            "aborts (default: 5.0)."
+        ),
+    )
+    parser.add_argument(
+        "--rollback-db",
+        action="store_true",
+        help="Atomically restore the previous backup database (<db_path>.bak).",
+    )
+    parser.add_argument(
         "--force-download",
         action="store_true",
         help="Re-download cached CDC FY 2027 and CMS HCPCS ZIP archives.",
@@ -181,6 +211,47 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.max_list is not None and args.max_list < 1:
         parser.error("--max-list must be a positive integer.")
+    if not (0.0 <= args.min_health_score <= 100.0):
+        parser.error("--min-health-score must be between 0.0 and 100.0.")
+    if not (0.0 <= args.max_row_drop_pct <= 100.0):
+        parser.error("--max-row-drop-pct must be between 0.0 and 100.0.")
+    if args.atomic_sync and args.rollback_db:
+        parser.error("--atomic-sync and --rollback-db cannot be used together.")
+
+    if args.rollback_db:
+        try:
+            result = rollback_database(db_path=args.db_path, output_dir=args.output_dir)
+        except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
+            logger.error("Rollback failed: %s", exc)
+            return 1
+        logger.info(
+            "Rollback complete: status=%s, health_score=%.2f, duration=%.3fs",
+            result["status"],
+            result["health_score"],
+            result["duration_seconds"],
+        )
+        return 0
+
+    if args.atomic_sync:
+        result = run_atomic_sync(
+            db_path=args.db_path,
+            output_dir=args.output_dir,
+            min_health_score=args.min_health_score,
+            max_row_drop_pct=args.max_row_drop_pct,
+            force_download=bool(args.force_download),
+            export_csvs=True,
+            specialty_prefixes=args.specialty_prefix,
+        )
+        if result["status"] != "success":
+            logger.error("Atomic sync aborted: %s", result.get("reason"))
+            return 1
+        logger.info(
+            "Atomic sync complete: health_score=%.2f, duration=%.3fs, table_counts=%s",
+            result["health_score"],
+            result["duration_seconds"],
+            result["table_counts"],
+        )
+        return 0
 
     logger.info("Initializing SQLite database at %s", args.db_path)
     conn = get_connection(args.db_path)

@@ -32,6 +32,7 @@ medcode-pipeline/
 │   └── grafana/         # Auto-provisioned Prometheus datasource + overview dashboard
 ├── scraper/
 │   ├── __init__.py
+│   ├── atomic_sync.py   # Staging DB build, quality gate, atomic swap & rollback
 │   ├── config.py        # API URLs, CDC/CMS URLs, headers, rate limits, seeds
 │   ├── db.py            # SQLite schema, indexes, FTS5, ICD-10/HCPCS lookups, exports
 │   ├── harvester.py     # Rate-limited NLM HTTP client + full terminology harvester + backfill
@@ -44,16 +45,19 @@ medcode-pipeline/
 │   ├── sample_claims_input.csv
 │   └── sample_claims_scrubbed.csv
 ├── tests/
+│   ├── test_api.py
+│   ├── test_atomic_sync.py
+│   ├── test_cdc_fy2027.py
 │   ├── test_harvester.py
 │   ├── test_hcpcs_bulk.py
+│   ├── test_observability.py
 │   ├── test_quality.py
-│   ├── test_cdc_fy2027.py
-│   ├── test_scrubber.py
-│   └── test_api.py
+│   └── test_scrubber.py
 ├── .github/
 │   ├── dependabot.yml   # Weekly updates for pip, docker, and github-actions
 │   └── workflows/
-│       └── ci.yml       # 3-stage DevSecOps CI/CD: lint/test, Trivy/Docker, GHCR/SBOM
+│       ├── ci.yml            # 3-stage DevSecOps CI/CD: lint/test, Trivy/Docker, GHCR/SBOM
+│       └── scheduled-etl.yml # Weekly atomic ETL sync + audit artifact uploads
 ├── data/
 │   ├── .gitkeep         # Generated medical_coding.db, CSV exports, health_report.json (gitignored)
 │   └── raw/             # Cached CDC FY 2027 and CMS HCPCS ZIPs (gitignored)
@@ -127,6 +131,10 @@ pytest -v
 | `--scrub-csv` | `None` | Audit a batch claims CSV (`claim_id`, `icd10_codes`, optional `hcpcs_codes`) |
 | `--scrub-out` | `<input>_scrubbed.csv` | Output path for the audited claims CSV produced by `--scrub-csv` |
 | `--sync-all` | `False` | Run FY 2027 sync + full terminology + full HCPCS + CSV exports + Data Health Check |
+| `--atomic-sync` | `False` | Build staging DB, enforce quality gate, atomically swap with `.bak` backup, export CSVs, and write `sync_metadata.json` |
+| `--min-health-score` | `100.0` | Minimum health score (`0`–`100`) required for `--atomic-sync` to swap |
+| `--max-row-drop-pct` | `5.0` | Maximum allowed percentage row drop vs. previous live DB before `--atomic-sync` aborts |
+| `--rollback-db` | `False` | Atomically restore `<db_path>.bak` and refresh `health_report.json` & `sync_metadata.json` |
 | `--force-download` | `False` | Re-download cached CDC FY 2027 and CMS HCPCS ZIP archives |
 | `--build-index` | `False` | Rebuild SQLite B-tree and FTS5 indexes on the existing DB (offline) |
 | `--specialty-prefix` | `None` | Optional ICD-10-CM prefixes to export `data/client_specialty_pitch.csv` |
@@ -227,6 +235,7 @@ docker run -p 8000:8000 -v "${PWD}\data:/app/data:ro" medcode-pipeline-api
   - `medcode_excludes1_conflicts_total` (total pairwise `Excludes1` conflicts caught)
   - `medcode_fts_search_duration_seconds` (SQLite FTS5 search latency histogram)
   - `medcode_dataset_rows` (`table`), `medcode_data_health_score`, `medcode_dataset_freshness_timestamp_seconds` (refreshed read-only on scrape)
+  - `medcode_etl_last_sync_timestamp_seconds`, `medcode_etl_last_sync_duration_seconds`, `medcode_etl_last_sync_success`, `medcode_etl_last_sync_row_delta` (`table`) (read-only from `sync_metadata.json`, safe when absent)
 - **OpenTelemetry tracing**:
   - Returns an `X-Trace-Id` response header on every API request and creates custom spans `sqlite.fts5_search` and `scrubber.scrub_claim`.
   - Safe offline/CI defaults (no external OTLP collector required); set `OTEL_CONSOLE_EXPORT=true` to print spans to stdout.
@@ -247,6 +256,34 @@ docker compose --profile observability up --build
 - **FastAPI + Web UI**: `http://localhost:8000`
 - **Prometheus**: `http://localhost:9090` (scrapes `medcode-api:8000/metrics` every `15s`)
 - **Grafana**: `http://localhost:3000` (auto-provisioned `medcode-prometheus` datasource and `medcode-pipeline Overview` dashboard with anonymous Viewer access)
+
+## Safe Scheduled ETL & Atomic DB Swap
+
+`scraper/atomic_sync.py` protects the serving SQLite database (`data/medical_coding.db`) from partial writes, upstream API outages, or low-quality releases using a **build → validate → swap → rollback** workflow:
+
+```powershell
+# Safe atomic ETL sync with quality gate (100.0 score, max 5% row drop)
+python main.py --atomic-sync
+
+# Custom thresholds or forced archive re-download
+python main.py --atomic-sync --min-health-score 99.0 --max-row-drop-pct 5.0 --force-download
+
+# Instant atomic rollback to previous <db_path>.bak snapshot
+python main.py --rollback-db
+```
+
+### Quality Gate & Atomicity Guarantees
+- **Same-filesystem staging**: builds `<db_path>.staging` and `health_report.json.staging` alongside the live database so `os.replace()` is atomic.
+- **WAL-safe finalization**: checkpoints WAL (`PRAGMA wal_checkpoint(TRUNCATE)` if active), switches back to `DELETE` journal mode, and closes the connection before swapping so zero `-wal`/`-shm` sidecars linger.
+- **Automated Quality Gate**: aborts cleanly (exit code `1`) if `health_score < --min-health-score` or if any non-empty baseline table drops by more than `--max-row-drop-pct` percent. On abort, staging artifacts are deleted, the live DB and `health_report.json` stay untouched, and `data/sync_metadata.json` records `status: "aborted"` with the failure reason.
+- **Atomic backup & swap**: on pass, copies the previous live DB atomically to `<db_path>.bak`, swaps staging DB and health report into place, re-exports client CSVs from the new live DB, and writes `data/sync_metadata.json` (`status: "success"`, `duration_seconds`, `row_deltas`, `backup_path`, `rollback_available: true`).
+- **Safe rollback**: `--rollback-db` verifies `<db_path>.bak` via `PRAGMA quick_check`, atomically copies it back into place (preserving `.bak`), refreshes `health_report.json`, and updates `sync_metadata.json` with `status: "rolled_back"` and `rolled_back: true`.
+
+### Scheduled GitHub Actions Workflow
+[`.github/workflows/scheduled-etl.yml`](.github/workflows/scheduled-etl.yml) runs separately from `ci.yml` PR checks:
+- **Triggers**: weekly schedule (`cron: '0 6 * * 1'`, Mondays 06:00 UTC) and manual `workflow_dispatch` (with optional `force_download` boolean input).
+- **Least-privilege permissions**: `contents: read`.
+- **Audit artifacts**: runs `python main.py --atomic-sync --db-path /tmp/scheduled_medcode/medical_coding.db --output-dir /tmp/scheduled_medcode` and uploads `health_report.json` and `sync_metadata.json` (`if: always()`).
 
 ## DevSecOps CI/CD & GHCR Publishing
 

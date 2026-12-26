@@ -116,6 +116,31 @@ DATASET_FRESHNESS_TIMESTAMP_SECONDS = Gauge(
     registry=REGISTRY,
 )
 
+ETL_LAST_SYNC_TIMESTAMP_SECONDS = Gauge(
+    "medcode_etl_last_sync_timestamp_seconds",
+    "Unix timestamp of finished_at from the latest atomic ETL sync_metadata.json.",
+    registry=REGISTRY,
+)
+
+ETL_LAST_SYNC_DURATION_SECONDS = Gauge(
+    "medcode_etl_last_sync_duration_seconds",
+    "Duration in seconds of the latest atomic ETL sync.",
+    registry=REGISTRY,
+)
+
+ETL_LAST_SYNC_SUCCESS = Gauge(
+    "medcode_etl_last_sync_success",
+    "1.0 if the latest atomic ETL sync succeeded, 0.0 otherwise.",
+    registry=REGISTRY,
+)
+
+ETL_LAST_SYNC_ROW_DELTA = Gauge(
+    "medcode_etl_last_sync_row_delta",
+    "Net row count delta per table from the latest atomic ETL sync.",
+    ["table"],
+    registry=REGISTRY,
+)
+
 _TRACER_PROVIDER: TracerProvider | None = None
 
 
@@ -212,13 +237,19 @@ def configure_json_logging(level: int | str | None = None) -> logging.Logger:
 def refresh_dataset_gauges(
     db_path: Path | str,
     health_report_path: Path | str | None = None,
+    sync_metadata_path: Path | str | None = None,
 ) -> None:
-    """Refresh read-only dataset row, health score, and freshness Prometheus gauges."""
+    """Refresh read-only dataset row, health score, freshness, and ETL sync Prometheus gauges."""
     db_file = Path(db_path)
     report_file = (
         Path(health_report_path)
         if health_report_path is not None
         else db_file.parent / "health_report.json"
+    )
+    metadata_file = (
+        Path(sync_metadata_path)
+        if sync_metadata_path is not None
+        else db_file.parent / "sync_metadata.json"
     )
 
     counts: dict[str, int] = {}
@@ -262,3 +293,39 @@ def refresh_dataset_gauges(
 
     DATA_HEALTH_SCORE.set(health_score)
     DATASET_FRESHNESS_TIMESTAMP_SECONDS.set(max(report_ts, db_mtime))
+
+    sync_ts = 0.0
+    sync_duration = 0.0
+    sync_success = 0.0
+    row_deltas: dict[str, Any] = {}
+    if metadata_file.exists():
+        try:
+            meta_payload = json.loads(metadata_file.read_text(encoding="utf-8"))
+            if isinstance(meta_payload, dict):
+                raw_finished = meta_payload.get("finished_at")
+                if isinstance(raw_finished, str) and raw_finished.strip():
+                    sync_ts = datetime.fromisoformat(
+                        raw_finished.strip().replace("Z", "+00:00")
+                    ).timestamp()
+                sync_duration = float(meta_payload.get("duration_seconds", 0.0))
+                sync_success = 1.0 if meta_payload.get("status") == "success" else 0.0
+                raw_deltas = meta_payload.get("row_deltas")
+                if isinstance(raw_deltas, dict):
+                    row_deltas = raw_deltas
+        except (OSError, ValueError, TypeError) as exc:
+            _logger.debug("Unable to parse sync metadata %s: %s", metadata_file, exc)
+            sync_ts = 0.0
+            sync_duration = 0.0
+            sync_success = 0.0
+            row_deltas = {}
+
+    ETL_LAST_SYNC_TIMESTAMP_SECONDS.set(sync_ts)
+    ETL_LAST_SYNC_DURATION_SECONDS.set(sync_duration)
+    ETL_LAST_SYNC_SUCCESS.set(sync_success)
+    for table in _TRACKED_TABLES:
+        raw_delta = row_deltas.get(table, 0)
+        try:
+            delta_val = float(raw_delta)
+        except (ValueError, TypeError):
+            delta_val = 0.0
+        ETL_LAST_SYNC_ROW_DELTA.labels(table=table).set(delta_val)

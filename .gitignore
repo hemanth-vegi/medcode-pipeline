@@ -4,5 +4,11 @@ __pycache__/
 data/*.db
 data/*.csv
 data/health_report.json
+data/sync_metadata.json
+data/*.bak
+data/*.staging
+data/*.tmp
+data/*.db-wal
+data/*.db-shm
 data/raw/
 .pytest_cache/

@@ -1,0 +1,57 @@
+name: Scheduled ETL
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      force_download:
+        description: "Re-download cached CDC FY 2027 and CMS HCPCS ZIP archives"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  scheduled-atomic-etl:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run atomic ETL sync with quality gate
+        env:
+          FORCE_DOWNLOAD: ${{ inputs.force_download || false }}
+        run: |
+          mkdir -p /tmp/scheduled_medcode
+          EXTRA_ARGS=()
+          if [ "$FORCE_DOWNLOAD" = "true" ]; then
+            EXTRA_ARGS+=(--force-download)
+          fi
+          python main.py --atomic-sync \
+            --db-path /tmp/scheduled_medcode/medical_coding.db \
+            --output-dir /tmp/scheduled_medcode \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Upload ETL audit artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduled-etl-audit-reports
+          path: |
+            /tmp/scheduled_medcode/health_report.json
+            /tmp/scheduled_medcode/sync_metadata.json
+          if-no-files-found: warn
