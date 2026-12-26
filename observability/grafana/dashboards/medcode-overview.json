@@ -1,0 +1,231 @@
+{
+  "uid": "medcode-overview",
+  "title": "medcode-pipeline Overview",
+  "tags": ["medcode-pipeline", "fastapi", "observability"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "editable": true,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API Request Rate (req/s)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": { "lineWidth": 2, "fillOpacity": 10 }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (route) (rate(medcode_http_requests_total[5m]))",
+          "legendFormat": "{{route}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "API Latency p95 & p99",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "lineWidth": 2, "fillOpacity": 5 }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(medcode_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(medcode_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "5xx Error Rate (%)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (sum(rate(medcode_http_requests_total{status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(medcode_http_requests_total[5m])), 1e-9)) or vector(0)",
+          "legendFormat": "5xx %"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "SQLite FTS5 Search p95 Latency",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "lineWidth": 2, "fillOpacity": 10 }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(medcode_fts_search_duration_seconds_bucket[5m])))",
+          "legendFormat": "FTS5 p95"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Claims Scrubbed (PASS vs FAIL) & Excludes1 Conflicts",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "medcode_claims_scrubbed_total{claim_status=\"PASS\"}",
+          "legendFormat": "PASS"
+        },
+        {
+          "refId": "B",
+          "expr": "medcode_claims_scrubbed_total{claim_status=\"FAIL\"}",
+          "legendFormat": "FAIL"
+        },
+        {
+          "refId": "C",
+          "expr": "medcode_excludes1_conflicts_total",
+          "legendFormat": "Excludes1 Conflicts"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Dataset Row Counts by Table",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 16, "x": 0, "y": 15 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "medcode_dataset_rows",
+          "legendFormat": "{{table}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Data Health Score",
+      "type": "gauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "medcode-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 15 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "max": 100,
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 70 },
+              { "color": "green", "value": 90 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showThresholdMarkers": true,
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "medcode_data_health_score",
+          "legendFormat": "Health Score"
+        }
+      ]
+    }
+  ]
+}

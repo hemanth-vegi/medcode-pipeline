@@ -23,9 +23,13 @@ CDC FY 2027 Official Releases ───┘       │                     │
 medcode-pipeline/
 ├── api/
 │   ├── __init__.py
-│   ├── app.py           # FastAPI validation, HCPCS, Claim Scrubber, FTS5 & Web UI server
+│   ├── app.py           # FastAPI validation, HCPCS, Claim Scrubber, FTS5, /metrics & Web UI
+│   ├── observability.py # OpenTelemetry tracing, JSON logging & Prometheus metrics
 │   └── static/
 │       └── index.html   # Self-contained 3-tab dashboard (zero CDN / build step)
+├── observability/
+│   ├── prometheus.yml   # Scrapes medcode-api:8000/metrics every 15s
+│   └── grafana/         # Auto-provisioned Prometheus datasource + overview dashboard
 ├── scraper/
 │   ├── __init__.py
 │   ├── config.py        # API URLs, CDC/CMS URLs, headers, rate limits, seeds
@@ -168,6 +172,7 @@ uvicorn api.app:app --reload --port 8000
 | --- | --- | --- |
 | `GET` | `/` | Self-contained 3-tab Web UI dashboard |
 | `GET` | `/health` | Service status, DB existence, and row counts per table |
+| `GET` | `/metrics` | Prometheus scrape endpoint (request, scrubber, FTS5, row count & health gauges) |
 | `GET` | `/v1/health/quality` | Live automated Data Health & Quality Gate JSON report (`100.00/100`) |
 | `GET` | `/v1/icd10/{code}` | Single-code validation (dotted or dotless, e.g. `Z20.6` or `Z206`), FY 2027 rules, and change status (`404` if unknown) |
 | `POST` | `/v1/icd10/validate-batch` | Validate up to 500 ICD-10-CM codes in one query with non-billable header warnings |
@@ -210,6 +215,38 @@ Or directly with Docker:
 docker build -t medcode-pipeline-api .
 docker run -p 8000:8000 -v "${PWD}\data:/app/data:ro" medcode-pipeline-api
 ```
+
+## Observability & SLOs
+
+`api/observability.py` instruments the API with OpenTelemetry tracing, structured single-line JSON logs with `trace_id`/`span_id` correlation, and a Prometheus `/metrics` endpoint backed by a dedicated `CollectorRegistry`:
+
+- **Prometheus metrics (`GET /metrics`)**:
+  - `medcode_http_requests_total` (`method`, `route`, `status_code` — normalized route templates such as `/v1/icd10/{code}`)
+  - `medcode_http_request_duration_seconds` (histogram from 1 ms to 2 s)
+  - `medcode_claims_scrubbed_total` (`claim_status="PASS"|"FAIL"`)
+  - `medcode_excludes1_conflicts_total` (total pairwise `Excludes1` conflicts caught)
+  - `medcode_fts_search_duration_seconds` (SQLite FTS5 search latency histogram)
+  - `medcode_dataset_rows` (`table`), `medcode_data_health_score`, `medcode_dataset_freshness_timestamp_seconds` (refreshed read-only on scrape)
+- **OpenTelemetry tracing**:
+  - Returns an `X-Trace-Id` response header on every API request and creates custom spans `sqlite.fts5_search` and `scrubber.scrub_claim`.
+  - Safe offline/CI defaults (no external OTLP collector required); set `OTEL_CONSOLE_EXPORT=true` to print spans to stdout.
+- **Structured JSON log example**:
+
+```json
+{"timestamp": "2026-12-26T19:00:00.123456Z", "level": "INFO", "logger": "medcode.api", "message": "http_request", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "method": "POST", "route": "/v1/claims/scrub", "status_code": 200, "duration_ms": 2.418}
+```
+
+### Bundled Prometheus & Grafana Stack
+
+Launch the API alone with `docker compose up`, or launch the full observability stack with the `observability` profile:
+
+```powershell
+docker compose --profile observability up --build
+```
+
+- **FastAPI + Web UI**: `http://localhost:8000`
+- **Prometheus**: `http://localhost:9090` (scrapes `medcode-api:8000/metrics` every `15s`)
+- **Grafana**: `http://localhost:3000` (auto-provisioned `medcode-prometheus` datasource and `medcode-pipeline Overview` dashboard with anonymous Viewer access)
 
 ## DevSecOps CI/CD & GHCR Publishing
 

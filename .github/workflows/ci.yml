@@ -182,7 +182,18 @@ jobs:
           scrub = json.loads(urllib.request.urlopen(req, timeout=5).read())
           assert scrub["claim_status"] == "FAIL", scrub
           assert any(c["rule"] == "EXCLUDES1_CONFLICT" for c in scrub["conflicts"]), scrub
-          print("Docker smoke test PASSED:", scrub["claim_status"], len(scrub["conflicts"]), "conflict(s)")
+
+          metrics_resp = urllib.request.urlopen("http://127.0.0.1:8000/metrics", timeout=5)
+          assert metrics_resp.status == 200, metrics_resp.status
+          metrics_text = metrics_resp.read().decode("utf-8")
+          for metric_name in (
+              "medcode_http_requests_total",
+              "medcode_claims_scrubbed_total",
+              "medcode_excludes1_conflicts_total",
+          ):
+              assert metric_name in metrics_text, f"Missing metric {metric_name}"
+
+          print("Docker smoke test PASSED:", scrub["claim_status"], len(scrub["conflicts"]), "conflict(s), /metrics OK")
           EOF
 
       - name: Show container logs on failure

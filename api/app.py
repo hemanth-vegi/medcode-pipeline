@@ -7,15 +7,30 @@ import io
 import os
 import re
 import sqlite3
-from collections.abc import Iterator
+import time
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
+from api.observability import (
+    CLAIMS_SCRUBBED_TOTAL,
+    EXCLUDES1_CONFLICTS_TOTAL,
+    FTS_SEARCH_DURATION_SECONDS,
+    HTTP_REQUEST_DURATION_SECONDS,
+    HTTP_REQUESTS_TOTAL,
+    REGISTRY,
+    configure_json_logging,
+    get_trace_context,
+    get_tracer,
+    refresh_dataset_gauges,
+    setup_telemetry,
+)
 from scraper.config import DEFAULT_DB_PATH
 from scraper.db import (
     get_table_counts,
@@ -32,7 +47,10 @@ from scraper.scrubber import (
     get_scrubbed_csv_fieldnames,
     scrub_claim,
     scrub_csv_rows,
+    split_code_field,
 )
+
+_access_logger = configure_json_logging()
 
 _VALID_CHANGE_TYPES = frozenset({"ADDED", "DELETED", "REVISED"})
 _STATIC_INDEX_PATH = Path(__file__).resolve().parent / "static" / "index.html"
@@ -212,6 +230,54 @@ app = FastAPI(
 )
 
 
+def _resolve_route_template(request: Request) -> str:
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    if isinstance(path, str) and path:
+        return path
+    return "unmatched"
+
+
+@app.middleware("http")
+async def observability_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Record low-cardinality HTTP metrics, access logs, and X-Trace-Id header."""
+    start = time.perf_counter()
+    status_code = 500
+    response: Response | None = None
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        trace_id, _ = get_trace_context()
+        if trace_id:
+            response.headers["X-Trace-Id"] = trace_id
+        return response
+    finally:
+        duration_sec = time.perf_counter() - start
+        route = _resolve_route_template(request)
+        if request.url.path != "/metrics" and route != "/metrics":
+            HTTP_REQUESTS_TOTAL.labels(
+                method=request.method,
+                route=route,
+                status_code=str(status_code),
+            ).inc()
+            HTTP_REQUEST_DURATION_SECONDS.labels(
+                method=request.method,
+                route=route,
+            ).observe(duration_sec)
+            _access_logger.info(
+                "http_request",
+                extra={
+                    "method": request.method,
+                    "route": route,
+                    "status_code": status_code,
+                    "duration_ms": round(duration_sec * 1000.0, 3),
+                },
+            )
+
+
 def _sanitize_download_name(filename: str | None) -> str:
     raw = Path(filename or "claims.csv").name
     cleaned = _SAFE_FILENAME_RE.sub("_", raw).strip("._") or "claims.csv"
@@ -279,6 +345,13 @@ def health_check() -> HealthResponse:
     )
 
 
+@app.get("/metrics", tags=["system"])
+def prometheus_metrics() -> Response:
+    """Expose Prometheus metrics for scraping, refreshing dataset gauges read-only."""
+    refresh_dataset_gauges(get_db_path())
+    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.get("/v1/health/quality", tags=["system"])
 def health_quality(
     conn: sqlite3.Connection = _DB_DEP,
@@ -297,14 +370,19 @@ def search_icd10(
     conn: sqlite3.Connection = _DB_DEP,
 ) -> ICD10SearchResponse:
     """Full-text search across ICD-10-CM FY 2027 descriptions and inclusion terms."""
+    fts_start = time.perf_counter()
     try:
-        total, rows = search_icd10_fts(
-            conn,
-            query=q,
-            billable_only=billable_only,
-            limit=limit,
-            offset=offset,
-        )
+        with get_tracer().start_as_current_span("sqlite.fts5_search") as span:
+            span.set_attribute("query_len", len(q))
+            span.set_attribute("billable_only", billable_only)
+            total, rows = search_icd10_fts(
+                conn,
+                query=q,
+                billable_only=billable_only,
+                limit=limit,
+                offset=offset,
+            )
+            span.set_attribute("result_count", total)
     except sqlite3.OperationalError as exc:
         raise HTTPException(
             status_code=503,
@@ -315,6 +393,8 @@ def search_icd10(
                 ),
             },
         ) from exc
+    finally:
+        FTS_SEARCH_DURATION_SECONDS.observe(time.perf_counter() - fts_start)
 
     return ICD10SearchResponse(
         query=q,
@@ -420,11 +500,25 @@ def scrub_single_claim(
                 "message": "Provide at least one ICD-10-CM or HCPCS code to scrub.",
             },
         )
-    return scrub_claim(
-        conn,
-        icd10_codes=payload.icd10_codes,
-        hcpcs_codes=payload.hcpcs_codes,
-    )
+    with get_tracer().start_as_current_span("scrubber.scrub_claim") as span:
+        result = scrub_claim(
+            conn,
+            icd10_codes=payload.icd10_codes,
+            hcpcs_codes=payload.hcpcs_codes,
+        )
+        claim_status = result["claim_status"]
+        excludes1_conflicts = len(result.get("conflicts", []))
+        span.set_attribute("icd10_count", len(payload.icd10_codes))
+        span.set_attribute("hcpcs_count", len(payload.hcpcs_codes))
+        span.set_attribute("claim_status", claim_status)
+        span.set_attribute("error_count", result["error_count"])
+        span.set_attribute("excludes1_conflicts", excludes1_conflicts)
+
+    CLAIMS_SCRUBBED_TOTAL.labels(claim_status=claim_status).inc()
+    if excludes1_conflicts > 0:
+        EXCLUDES1_CONFLICTS_TOTAL.inc(excludes1_conflicts)
+
+    return result
 
 
 def _scrub_csv_in_worker(
@@ -447,7 +541,28 @@ def _scrub_csv_in_worker(
     conn = _open_readonly_db()
     try:
         fieldnames = get_scrubbed_csv_fieldnames(reader.fieldnames)
-        audited_rows = scrub_csv_rows(conn, reader)
+        audited_rows: list[dict[str, Any]] = []
+        tracer = get_tracer()
+        for row in reader:
+            icd_count = len(split_code_field(row.get("icd10_codes", "")))
+            hcpcs_count = len(split_code_field(row.get("hcpcs_codes", "")))
+            with tracer.start_as_current_span("scrubber.scrub_claim") as span:
+                out_row = scrub_csv_rows(conn, [row])[0]
+                claim_status = str(out_row["claim_status"])
+                error_count = int(out_row["error_count"])
+                conflicts_text = str(out_row.get("conflicts") or "")
+                excludes1_conflicts = len(
+                    [part for part in conflicts_text.split(";") if part.strip()]
+                )
+                span.set_attribute("icd10_count", icd_count)
+                span.set_attribute("hcpcs_count", hcpcs_count)
+                span.set_attribute("claim_status", claim_status)
+                span.set_attribute("error_count", error_count)
+                span.set_attribute("excludes1_conflicts", excludes1_conflicts)
+            CLAIMS_SCRUBBED_TOTAL.labels(claim_status=claim_status).inc()
+            if excludes1_conflicts > 0:
+                EXCLUDES1_CONFLICTS_TOTAL.inc(excludes1_conflicts)
+            audited_rows.append(out_row)
     finally:
         conn.close()
     return fieldnames, audited_rows
@@ -571,3 +686,8 @@ def search_medical_terminology(
         total=len(rows),
         results=[TerminologySearchItem(**r) for r in rows],
     )
+
+
+# Instrument after HTTP middleware registration so OpenTelemetry runs outermost
+# and populates active trace_id/span_id inside observability_middleware.
+setup_telemetry(app)
