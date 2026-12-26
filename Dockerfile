@@ -1,4 +1,4 @@
-FROM python:3.11-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -14,7 +14,7 @@ RUN python -m venv /opt/venv \
               /opt/venv/lib/python3.11/site-packages/wheel* \
               /opt/venv/lib/python3.11/site-packages/pip*
 
-FROM python:3.11-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 LABEL org.opencontainers.image.source="https://github.com/hemanth-vegi/medcode-pipeline"
 LABEL org.opencontainers.image.description="FY 2027 ICD-10-CM & HCPCS clinical coding ETL pipeline, Excludes1 claim scrubber, FastAPI service, and Web UI"
