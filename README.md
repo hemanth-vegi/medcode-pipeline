@@ -46,17 +46,21 @@ medcode-pipeline/
 │   ├── test_cdc_fy2027.py
 │   ├── test_scrubber.py
 │   └── test_api.py
-├── .github/workflows/
-│   └── ci.yml           # GitHub Actions CI: pytest -v + docker-smoke-test
+├── .github/
+│   ├── dependabot.yml   # Weekly updates for pip, docker, and github-actions
+│   └── workflows/
+│       └── ci.yml       # 3-stage DevSecOps CI/CD: lint/test, Trivy/Docker, GHCR/SBOM
 ├── data/
 │   ├── .gitkeep         # Generated medical_coding.db, CSV exports, health_report.json (gitignored)
 │   └── raw/             # Cached CDC FY 2027 and CMS HCPCS ZIPs (gitignored)
-├── Dockerfile           # Multi-stage python:3.11-slim non-root container
+├── Dockerfile           # Multi-stage python:3.11-slim non-root container with OCI labels
 ├── .dockerignore
 ├── docker-compose.yml   # Mounts ./data:/app/data:ro
 ├── main.py              # CLI entry point
+├── pyproject.toml       # Ruff 0.9+ lint, format, and security rules
 ├── pytest.ini           # Enables bare `pytest -v` in PowerShell and CI
 ├── requirements.txt
+├── requirements-dev.txt # Dev/CI dependencies (ruff, pyyaml)
 ├── .gitignore
 └── README.md
 ```
@@ -209,12 +213,15 @@ docker run -p 8000:8000 -v "${PWD}\data:/app/data:ro" medcode-pipeline-api
 
 ## DevSecOps CI/CD & GHCR Publishing
 
-GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) implements a robust 3-stage DevSecOps pipeline:
-1. **`lint-and-test`** — sets up Python 3.11, installs `requirements-dev.txt`, runs `ruff check .`, `ruff format --check .`, and `pytest -v`.
-2. **`security-and-docker`** — runs Trivy filesystem security scans (`aquasecurity/trivy-action`), builds the hardened multi-stage container image, runs Trivy container image vulnerability scans, and executes the live container smoke test with read-only root filesystems and tmpfs support.
-3. **`publish-ghcr`** — automatically logs in to GitHub Container Registry (`ghcr.io`), builds and pushes images with SBOMs and provenance (`mode=max`), and generates downloadable SPDX SBOM artifacts (`medcode-pipeline-sbom.spdx.json`).
+GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs a 3-stage DevSecOps pipeline on pushes to `main` / `v*` tags and pull requests to `main` with least-privilege permissions (`contents: read` at the workflow level):
+1. **`lint-and-test`** — sets up Python 3.11, installs `requirements-dev.txt`, and runs `ruff check .`, `ruff format --check .`, and `pytest -v`.
+2. **`security-and-docker`** — runs Trivy filesystem scanning (`HIGH,CRITICAL`, `ignore-unfixed: true`), builds the hardened multi-stage image with GHA caching, runs Trivy container image scanning, and executes a read-only smoke test (`--read-only --tmpfs /tmp` with `/app/data:ro`) verifying `GET /health`, `GET /`, and `EXCLUDES1_CONFLICT` detection on `POST /v1/claims/scrub`.
+3. **`publish-ghcr`** — on pushes to `main` or `v*` tags, logs in to `ghcr.io`, publishes the image with OCI labels, provenance (`mode=max`), and build-time SBOM, then generates and uploads `medcode-pipeline-sbom.spdx.json` via `anchore/sbom-action`.
+
+Weekly dependency updates for `pip`, `docker`, and `github-actions` are configured in [`.github/dependabot.yml`](.github/dependabot.yml).
 
 To pull the prebuilt production container image:
+
 ```powershell
 docker pull ghcr.io/hemanth-vegi/medcode-pipeline:latest
 ```

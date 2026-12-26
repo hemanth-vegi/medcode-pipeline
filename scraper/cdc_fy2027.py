@@ -328,9 +328,9 @@ def parse_tabular_xml(
 ) -> dict[str, dict[str, str]]:
     """Parse CDC ICD-10-CM Tabular XML with inherited section/category rules."""
     if isinstance(xml_source, (bytes, str)):
-        root = ET.fromstring(xml_source)
+        root = ET.fromstring(xml_source)  # noqa: S314 (trusted official CDC archive)
     else:
-        root = ET.parse(xml_source).getroot()
+        root = ET.parse(xml_source).getroot()  # noqa: S314 (trusted official CDC archive)
 
     empty_rules: dict[str, list[str]] = {field: [] for _, field in _RULE_TAGS}
     tabular_map: dict[str, dict[str, str]] = {}

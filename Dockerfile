@@ -11,6 +11,10 @@ RUN python -m venv /opt/venv \
 
 FROM python:3.11-slim AS runtime
 
+LABEL org.opencontainers.image.source="https://github.com/hemanth-vegi/medcode-pipeline"
+LABEL org.opencontainers.image.description="FY 2027 ICD-10-CM & HCPCS clinical coding ETL pipeline, Excludes1 claim scrubber, FastAPI service, and Web UI"
+LABEL org.opencontainers.image.licenses="MIT"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \

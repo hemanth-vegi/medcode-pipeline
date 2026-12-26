@@ -146,12 +146,10 @@ def scrub_claim(
     if icd_nodots:
         placeholders = ", ".join("?" for _ in icd_nodots)
         for row in conn.execute(
-            f"""
-            SELECT code, code_nodot, is_billable, short_description, long_description,
-                   excludes1, excludes2
-            FROM icd10_fy2027_rules
-            WHERE code_nodot IN ({placeholders})
-            """,
+            "SELECT code, code_nodot, is_billable, short_description, long_description, "  # noqa: S608
+            "excludes1, excludes2 "
+            "FROM icd10_fy2027_rules "
+            f"WHERE code_nodot IN ({placeholders})",
             icd_nodots,
         ).fetchall():
             rules_by_nodot[row["code_nodot"]] = row
@@ -161,12 +159,10 @@ def scrub_claim(
     if icd_nodots:
         placeholders = ", ".join("?" for _ in icd_nodots)
         for row in conn.execute(
-            f"""
-            SELECT code, description, section_context
-            FROM icd10_fy2027_changes
-            WHERE change_type = 'DELETED'
-              AND REPLACE(UPPER(code), '.', '') IN ({placeholders})
-            """,
+            "SELECT code, description, section_context "  # noqa: S608
+            "FROM icd10_fy2027_changes "
+            "WHERE change_type = 'DELETED' "
+            f"AND REPLACE(UPPER(code), '.', '') IN ({placeholders})",
             icd_nodots,
         ).fetchall():
             deleted_by_nodot[normalize_code_nodot(row["code"])] = row
@@ -176,11 +172,9 @@ def scrub_claim(
     if norm_hcpcs_set:
         placeholders = ", ".join("?" for _ in norm_hcpcs_set)
         for row in conn.execute(
-            f"""
-            SELECT code, description
-            FROM hcpcs_billing
-            WHERE UPPER(code) IN ({placeholders})
-            """,
+            "SELECT code, description "  # noqa: S608
+            "FROM hcpcs_billing "
+            f"WHERE UPPER(code) IN ({placeholders})",
             norm_hcpcs_set,
         ).fetchall():
             hcpcs_by_code[row["code"].upper()] = row

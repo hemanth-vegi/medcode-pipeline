@@ -31,6 +31,12 @@ _ALLOWED_TABLES = frozenset(
         "icd10_fy2027_changes",
     }
 )
+_SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SAFE_ORDER_BY_RE = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(?:\s+COLLATE\s+NOCASE)?(?:\s+(?:ASC|DESC))?"
+    r"(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*(?:\s+COLLATE\s+NOCASE)?(?:\s+(?:ASC|DESC))?)*$",
+    re.IGNORECASE,
+)
 _CODE_SPLIT_RE = re.compile(r"[,;]+")
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 
@@ -324,7 +330,9 @@ def get_table_counts(conn: sqlite3.Connection) -> dict[str, int]:
         "icd10_fy2027_rules",
         "icd10_fy2027_changes",
     ):
-        row = conn.execute(f"SELECT COUNT(*) AS cnt FROM {table}").fetchone()
+        if table not in _ALLOWED_TABLES:
+            raise ValueError(f"Unsupported table name: {table!r}")
+        row = conn.execute(f"SELECT COUNT(*) AS cnt FROM {table}").fetchone()  # noqa: S608
         counts[table] = int(row["cnt"]) if row else 0
     return counts
 
@@ -423,18 +431,16 @@ def validate_icd10_batch(
     if unique_nodots:
         placeholders = ", ".join("?" for _ in unique_nodots)
         rows = conn.execute(
-            f"""
-            SELECT code, code_nodot, is_billable, long_description
-            FROM icd10_fy2027_rules
-            WHERE code_nodot IN ({placeholders})
-            """,
+            "SELECT code, code_nodot, is_billable, long_description "  # noqa: S608
+            "FROM icd10_fy2027_rules "
+            f"WHERE code_nodot IN ({placeholders})",
             unique_nodots,
         ).fetchall()
         for row in rows:
             found[row["code_nodot"]] = row
 
     results: list[dict[str, Any]] = []
-    for raw_code, nodot in zip(codes, normalized_inputs):
+    for raw_code, nodot in zip(codes, normalized_inputs, strict=True):
         row = found.get(nodot) if nodot else None
         if row is None:
             results.append(
@@ -482,12 +488,10 @@ def search_icd10_fts(
 
     where_extra = "AND r.is_billable = 1" if billable_only else ""
     total_row = conn.execute(
-        f"""
-        SELECT COUNT(*) AS cnt
-        FROM icd10_fy2027_fts f
-        JOIN icd10_fy2027_rules r ON r.code = f.code
-        WHERE icd10_fy2027_fts MATCH ? {where_extra}
-        """,
+        "SELECT COUNT(*) AS cnt "  # noqa: S608
+        "FROM icd10_fy2027_fts f "
+        "JOIN icd10_fy2027_rules r ON r.code = f.code "
+        f"WHERE icd10_fy2027_fts MATCH ? {where_extra}",
         (fts_query,),
     ).fetchone()
     total = int(total_row["cnt"]) if total_row else 0
@@ -495,24 +499,15 @@ def search_icd10_fts(
         return 0, []
 
     rows = conn.execute(
-        f"""
-        SELECT
-            r.code,
-            r.code_nodot,
-            r.is_billable,
-            r.short_description,
-            r.long_description,
-            r.chapter_desc,
-            r.inclusion_terms,
-            r.excludes1,
-            r.excludes2,
-            bm25(icd10_fy2027_fts) AS rank
-        FROM icd10_fy2027_fts
-        JOIN icd10_fy2027_rules r ON r.code = icd10_fy2027_fts.code
-        WHERE icd10_fy2027_fts MATCH ? {where_extra}
-        ORDER BY rank ASC, r.code ASC
-        LIMIT ? OFFSET ?
-        """,
+        "SELECT "  # noqa: S608
+        "r.code, r.code_nodot, r.is_billable, r.short_description, r.long_description, "
+        "r.chapter_desc, r.inclusion_terms, r.excludes1, r.excludes2, "
+        "bm25(icd10_fy2027_fts) AS rank "
+        "FROM icd10_fy2027_fts "
+        "JOIN icd10_fy2027_rules r ON r.code = icd10_fy2027_fts.code "
+        f"WHERE icd10_fy2027_fts MATCH ? {where_extra} "
+        "ORDER BY rank ASC, r.code ASC "
+        "LIMIT ? OFFSET ?",
         (fts_query, limit, offset),
     ).fetchall()
 
@@ -638,7 +633,7 @@ def query_fy2027_changes(
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     total_row = conn.execute(
-        f"SELECT COUNT(*) AS cnt FROM icd10_fy2027_changes {where_sql}",
+        f"SELECT COUNT(*) AS cnt FROM icd10_fy2027_changes {where_sql}",  # noqa: S608
         params,
     ).fetchone()
     total = int(total_row["cnt"]) if total_row else 0
@@ -646,13 +641,11 @@ def query_fy2027_changes(
         return 0, []
 
     rows = conn.execute(
-        f"""
-        SELECT code, change_type, description, section_context
-        FROM icd10_fy2027_changes
-        {where_sql}
-        ORDER BY change_type ASC, code ASC
-        LIMIT ? OFFSET ?
-        """,
+        "SELECT code, change_type, description, section_context "  # noqa: S608
+        "FROM icd10_fy2027_changes "
+        f"{where_sql} "
+        "ORDER BY change_type ASC, code ASC "
+        "LIMIT ? OFFSET ?",
         [*params, limit, offset],
     ).fetchall()
 
@@ -711,27 +704,23 @@ def search_terminology(
         nodot_list = sorted(all_nodots)
         placeholders = ", ".join("?" for _ in nodot_list)
         for r in conn.execute(
-            f"""
-            SELECT code, code_nodot, is_billable, long_description
-            FROM icd10_fy2027_rules
-            WHERE code_nodot IN ({placeholders})
-            """,
+            "SELECT code, code_nodot, is_billable, long_description "  # noqa: S608
+            "FROM icd10_fy2027_rules "
+            f"WHERE code_nodot IN ({placeholders})",
             nodot_list,
         ).fetchall():
             fy_lookup[r["code_nodot"]] = r
 
         for r in conn.execute(
-            f"""
-            SELECT code, description
-            FROM icd10_diagnosis
-            WHERE REPLACE(UPPER(code), '.', '') IN ({placeholders})
-            """,
+            "SELECT code, description "  # noqa: S608
+            "FROM icd10_diagnosis "
+            f"WHERE REPLACE(UPPER(code), '.', '') IN ({placeholders})",
             nodot_list,
         ).fetchall():
             diag_lookup[normalize_code_nodot(r["code"])] = r
 
     items: list[dict[str, Any]] = []
-    for row, codes in zip(term_rows, parsed_codes):
+    for row, codes in zip(term_rows, parsed_codes, strict=True):
         mapped: list[dict[str, Any]] = []
         for raw_code in codes:
             nodot = normalize_code_nodot(raw_code)
@@ -812,11 +801,9 @@ def backfill_icd10_from_fy2027(
         placeholders = ", ".join("?" for _ in chunk)
         rows.extend(
             conn.execute(
-                f"""
-                SELECT code, long_description, fetched_at
-                FROM icd10_fy2027_rules
-                WHERE UPPER(code) IN ({placeholders})
-                """,
+                "SELECT code, long_description, fetched_at "  # noqa: S608
+                "FROM icd10_fy2027_rules "
+                f"WHERE UPPER(code) IN ({placeholders})",
                 chunk,
             ).fetchall()
         )
@@ -846,11 +833,16 @@ def export_table_to_csv(
     """Export an allowlisted SQLite table to a UTF-8 CSV file."""
     if table_name not in _ALLOWED_TABLES:
         raise ValueError(f"Unsupported table name: {table_name!r}")
+    for col in columns:
+        if not _SAFE_SQL_IDENT_RE.fullmatch(col):
+            raise ValueError(f"Unsupported column name: {col!r}")
+    if not _SAFE_ORDER_BY_RE.fullmatch(order_by.strip()):
+        raise ValueError(f"Unsupported order_by clause: {order_by!r}")
 
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     col_sql = ", ".join(columns)
-    query = f"SELECT {col_sql} FROM {table_name} ORDER BY {order_by}"
+    query = f"SELECT {col_sql} FROM {table_name} ORDER BY {order_by}"  # noqa: S608
     rows = conn.execute(query).fetchall()
 
     with out_path.open("w", encoding="utf-8", newline="") as fh:
@@ -1051,7 +1043,8 @@ def export_specialty_pitch_csv(
             "fetched_at",
         ]
         rows = conn.execute(
-            f"SELECT {', '.join(columns)} FROM icd10_fy2027_rules WHERE {clauses} ORDER BY code ASC",
+            f"SELECT {', '.join(columns)} FROM icd10_fy2027_rules "  # noqa: S608
+            f"WHERE {clauses} ORDER BY code ASC",
             params,
         ).fetchall()
     else:
@@ -1059,7 +1052,7 @@ def export_specialty_pitch_csv(
         params = [f"{p}%" for p in clean_prefixes]
         columns = ["code", "description", "category_prefix", "fetched_at"]
         rows = conn.execute(
-            f"SELECT {', '.join(columns)} FROM icd10_diagnosis WHERE {clauses} ORDER BY code ASC",
+            f"SELECT {', '.join(columns)} FROM icd10_diagnosis WHERE {clauses} ORDER BY code ASC",  # noqa: S608
             params,
         ).fetchall()
 

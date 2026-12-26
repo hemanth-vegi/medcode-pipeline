@@ -37,7 +37,8 @@ def _seed_scrubber_db(db_path: Path) -> Path:
                     "long_description": "Human immunodeficiency virus [HIV] disease",
                     "excludes1": (
                         "asymptomatic human immunodeficiency virus [HIV] infection status (Z21) | "
-                        "exposure to HIV virus (Z20.6) | inconclusive serologic evidence of HIV (R75)"
+                        "exposure to HIV virus (Z20.6) | "
+                        "inconclusive serologic evidence of HIV (R75)"
                     ),
                     "excludes2": "carrier of infectious disease (Z22.-)",
                     "fetched_at": ts,
@@ -47,7 +48,9 @@ def _seed_scrubber_db(db_path: Path) -> Path:
                     "code_nodot": "Z21",
                     "is_billable": 1,
                     "short_description": "Asymptomatic HIV infection status",
-                    "long_description": "Asymptomatic human immunodeficiency virus [HIV] infection status",
+                    "long_description": (
+                        "Asymptomatic human immunodeficiency virus [HIV] infection status"
+                    ),
                     "excludes1": (
                         "acquired immunodeficiency syndrome (B20) | "
                         "human immunodeficiency virus [HIV] disease (B20) | "
@@ -61,7 +64,9 @@ def _seed_scrubber_db(db_path: Path) -> Path:
                     "code_nodot": "Z20",
                     "is_billable": 0,
                     "short_description": "Contact w/exposure to comm dis",
-                    "long_description": "Contact with and (suspected) exposure to communicable diseases",
+                    "long_description": (
+                        "Contact with and (suspected) exposure to communicable diseases"
+                    ),
                     "excludes1": "carrier of infectious disease (Z22.-)",
                     "excludes2": "",
                     "fetched_at": ts,
@@ -121,7 +126,9 @@ def _seed_scrubber_db(db_path: Path) -> Path:
                     "code_nodot": "C50911",
                     "is_billable": 1,
                     "short_description": "Malignant neoplasm right breast",
-                    "long_description": "Malignant neoplasm of unspecified site of right female breast",
+                    "long_description": (
+                        "Malignant neoplasm of unspecified site of right female breast"
+                    ),
                     "excludes1": "",
                     "excludes2": "",
                     "fetched_at": ts,

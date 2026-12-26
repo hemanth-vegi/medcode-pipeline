@@ -33,11 +33,26 @@ from scraper.harvester import MedCodeHarvester
 
 SAMPLE_ORDER = "\n".join(
     [
-        "00838 B20     1 Human immunodeficiency virus [HIV] disease                   Human immunodeficiency virus [HIV] disease",
-        "21183 M67     0 Other disorders of synovium and tendon                       Other disorders of synovium and tendon",
-        "21186 M67A02  1 Plantar fasciitis, left foot                                 Plantar fasciitis, left foot",
-        "96839 Z206    1 Contact w and (suspected) exposure to human immunodef virus  Contact with and (suspected) exposure to human immunodeficiency virus [HIV]",
-        "99000 S00001A 1 Abrasion of test site, initial encounter                     Abrasion of test site, initial encounter",
+        (
+            "00838 B20     1 Human immunodeficiency virus [HIV] disease                   "
+            "Human immunodeficiency virus [HIV] disease"
+        ),
+        (
+            "21183 M67     0 Other disorders of synovium and tendon                       "
+            "Other disorders of synovium and tendon"
+        ),
+        (
+            "21186 M67A02  1 Plantar fasciitis, left foot                                 "
+            "Plantar fasciitis, left foot"
+        ),
+        (
+            "96839 Z206    1 Contact w and (suspected) exposure to human immunodef virus  "
+            "Contact with and (suspected) exposure to human immunodeficiency virus [HIV]"
+        ),
+        (
+            "99000 S00001A 1 Abrasion of test site, initial encounter                     "
+            "Abrasion of test site, initial encounter"
+        ),
     ]
 )
 
@@ -112,16 +127,34 @@ SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 
 SAMPLE_ADDENDA = "\n".join(
     [
-        "Delete:      1 D691    Qualitative platelet defects                                 Qualitative platelet defects",
-        "Add:         0 D691    Qualitative platelet defects                                 Qualitative platelet defects",
-        "Add:         1 M67A02  Plantar fasciitis, left foot                                 Plantar fasciitis, left foot",
-        "Revise from: 1 L02232  Carbuncle of back [any part, except buttock]                 Carbuncle of back [any part, except buttock]",
-        "Revise to:   1 L02232  Carbuncle of back [any part, except buttock and flank]       Carbuncle of back [any part, except buttock and flank]",
+        (
+            "Delete:      1 D691    Qualitative platelet defects"
+            "                                 Qualitative platelet defects"
+        ),
+        (
+            "Add:         0 D691    Qualitative platelet defects"
+            "                                 Qualitative platelet defects"
+        ),
+        (
+            "Add:         1 M67A02  Plantar fasciitis, left foot"
+            "                                 Plantar fasciitis, left foot"
+        ),
+        (
+            "Revise from: 1 L02232  Carbuncle of back [any part, except buttock]"
+            "                 Carbuncle of back [any part, except buttock]"
+        ),
+        (
+            "Revise to:   1 L02232  Carbuncle of back [any part, except buttock and flank]"
+            "       Carbuncle of back [any part, except buttock and flank]"
+        ),
         "",
         "Headers",
         "  23467 headers in icd10cm_order_2026.txt",
         "  23524 headers in icd10cm_order_2027.txt",
-        "Add:         1 SHOULD_NOT_PARSE  Ignored footer line                                Ignored footer line",
+        (
+            "Add:         1 SHOULD_NOT_PARSE  Ignored footer line"
+            "                                Ignored footer line"
+        ),
     ]
 )
 

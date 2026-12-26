@@ -70,6 +70,10 @@ def get_db() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+_DB_DEP = Depends(get_db)
+_FILE_DEP = File(...)
+
+
 class HealthResponse(BaseModel):
     status: str
     db_path: str
@@ -277,7 +281,7 @@ def health_check() -> HealthResponse:
 
 @app.get("/v1/health/quality", tags=["system"])
 def health_quality(
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> dict[str, Any]:
     """Run the automated Data Health & Quality Gate against the active SQLite DB."""
     return run_health_check(conn, output_path=None)
@@ -290,7 +294,7 @@ def search_icd10(
     billable_only: bool = Query(False, description="Restrict results to billable codes."),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> ICD10SearchResponse:
     """Full-text search across ICD-10-CM FY 2027 descriptions and inclusion terms."""
     try:
@@ -329,7 +333,7 @@ def search_icd10(
 )
 def validate_batch(
     payload: BatchValidateRequest,
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> BatchValidateResponse:
     """Validate up to 500 ICD-10-CM codes (dotted or dotless) in one request."""
     rows = validate_icd10_batch(conn, payload.codes)
@@ -346,7 +350,7 @@ def validate_batch(
 @app.get("/v1/icd10/{code}", response_model=ICD10DetailResponse, tags=["icd10"])
 def get_icd10_code(
     code: str,
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> ICD10DetailResponse:
     """Validate and return FY 2027 clinical rules for a single ICD-10-CM code."""
     record = lookup_icd10_code(conn, code)
@@ -368,7 +372,7 @@ def search_hcpcs_codes(
     q: str = Query(..., min_length=1, description="HCPCS code prefix or description keyword."),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> HCPCSSearchResponse:
     """Search the HCPCS Level II billing catalog by code or keyword."""
     total, rows = search_hcpcs(conn, query=q, limit=limit, offset=offset)
@@ -384,7 +388,7 @@ def search_hcpcs_codes(
 @app.get("/v1/hcpcs/{code}", response_model=HCPCSDetailResponse, tags=["hcpcs"])
 def get_hcpcs_code(
     code: str,
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> HCPCSDetailResponse:
     """Look up a single HCPCS Level II billing code."""
     record = lookup_hcpcs_code(conn, code)
@@ -403,7 +407,7 @@ def get_hcpcs_code(
 @app.post("/v1/claims/scrub", tags=["claims"])
 def scrub_single_claim(
     payload: ClaimScrubRequest,
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> dict[str, Any]:
     """Audit a single claim for unknown, deleted FY 2027, header, and Excludes1 errors."""
     has_icd = any(c and c.strip() for c in payload.icd10_codes)
@@ -433,7 +437,10 @@ def _scrub_csv_in_worker(
             status_code=400,
             detail={
                 "error": "missing_columns",
-                "message": "CSV must contain an 'icd10_codes' header column (recommended: claim_id,icd10_codes,hcpcs_codes).",
+                "message": (
+                    "CSV must contain an 'icd10_codes' header column "
+                    "(recommended: claim_id,icd10_codes,hcpcs_codes)."
+                ),
             },
         )
 
@@ -448,7 +455,7 @@ def _scrub_csv_in_worker(
 
 @app.post("/v1/claims/scrub-csv", tags=["claims"])
 async def scrub_claims_csv(
-    file: UploadFile = File(...),
+    file: UploadFile = _FILE_DEP,
 ) -> Response:
     """Upload a claims CSV and return an audited CSV attachment."""
     raw_bytes = await file.read(_MAX_CSV_UPLOAD_BYTES + 1)
@@ -514,7 +521,7 @@ def list_fy2027_changes(
     ),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> FY2027ChangesResponse:
     """Query official CDC FY 2027 added, deleted, and revised ICD-10-CM codes."""
     norm_type = change_type.strip().upper() if change_type else None
@@ -555,7 +562,7 @@ def list_fy2027_changes(
 def search_medical_terminology(
     q: str = Query(..., min_length=1, description="Condition, synonym, or code query."),
     limit: int = Query(20, ge=1, le=100),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = _DB_DEP,
 ) -> TerminologySearchResponse:
     """Search clinical terminology and return mapped ICD-10-CM codes with billable status."""
     rows = search_terminology(conn, query=q, limit=limit)

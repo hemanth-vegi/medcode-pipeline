@@ -79,7 +79,9 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     "code_nodot": "Z20",
                     "is_billable": 0,
                     "short_description": "Contact w and exposure to comm dis",
-                    "long_description": "Contact with and (suspected) exposure to communicable diseases",
+                    "long_description": (
+                        "Contact with and (suspected) exposure to communicable diseases"
+                    ),
                     "chapter_desc": "Factors influencing health status (Z00-Z99)",
                     "includes": "",
                     "inclusion_terms": "",
@@ -94,7 +96,10 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     "code_nodot": "Z206",
                     "is_billable": 1,
                     "short_description": "Contact w and exposure to HIV",
-                    "long_description": "Contact with and (suspected) exposure to human immunodeficiency virus [HIV]",
+                    "long_description": (
+                        "Contact with and (suspected) exposure to human "
+                        "immunodeficiency virus [HIV]"
+                    ),
                     "chapter_desc": "Factors influencing health status (Z00-Z99)",
                     "includes": "",
                     "inclusion_terms": "HIV exposure NOS",
@@ -109,7 +114,9 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     "code_nodot": "Z21",
                     "is_billable": 1,
                     "short_description": "Asymptomatic HIV infection status",
-                    "long_description": "Asymptomatic human immunodeficiency virus [HIV] infection status",
+                    "long_description": (
+                        "Asymptomatic human immunodeficiency virus [HIV] infection status"
+                    ),
                     "chapter_desc": "Factors influencing health status (Z00-Z99)",
                     "includes": "",
                     "inclusion_terms": "HIV positive NOS",
@@ -193,7 +200,9 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     "code": "M67.A02",
                     "change_type": "ADDED",
                     "description": "Plantar fasciitis, left foot",
-                    "section_context": "[Billable] Ch 13: Disorders of synovium and tendon (M65-M67)",
+                    "section_context": (
+                        "[Billable] Ch 13: Disorders of synovium and tendon (M65-M67)"
+                    ),
                     "fetched_at": "2026-12-24T00:00:00Z",
                 },
                 {
