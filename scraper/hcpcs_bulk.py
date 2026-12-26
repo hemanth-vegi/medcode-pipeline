@@ -9,9 +9,10 @@ import re
 import sqlite3
 import time
 import zipfile
-from datetime import datetime, timezone
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -60,12 +61,7 @@ _VALID_ANWEB_REC_IDS = frozenset({"3", "4", "7", "8"})
 
 
 def _utc_now_iso() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _extract_release_rank(text: str, href: str, page_index: int) -> tuple[int, int, int, int]:
@@ -115,8 +111,7 @@ def discover_cms_hcpcs_zip_url(
         link_text = clean_cell(anchor.get_text(" ", strip=True))
         combined = f"{link_text} {parsed_path}".lower()
         if not any(
-            kw in combined
-            for kw in ("alpha-numeric", "alphanumeric", "anweb", "hcpcs", "hcpc")
+            kw in combined for kw in ("alpha-numeric", "alphanumeric", "anweb", "hcpcs", "hcpc")
         ):
             continue
 
@@ -234,9 +229,7 @@ def download_cms_hcpcs_zip(
 
         zip_url = discover_cms_hcpcs_zip_url(page_resp.text, base_url=quarterly_url)
         if not zip_url:
-            raise FileNotFoundError(
-                f"No Alpha-Numeric HCPCS .zip link found on {quarterly_url}"
-            )
+            raise FileNotFoundError(f"No Alpha-Numeric HCPCS .zip link found on {quarterly_url}")
 
         zip_filename = Path(urlparse(zip_url).path).name or "hcpcs_alpha_numeric.zip"
         dest_path = target_dir / zip_filename
@@ -356,15 +349,11 @@ def parse_cms_hcpcs_zip(
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         members = [
-            name
-            for name in zf.namelist()
-            if not name.endswith("/") and "__MACOSX" not in name
+            name for name in zf.namelist() if not name.endswith("/") and "__MACOSX" not in name
         ]
 
         # Prioritize CSV and TXT members (skip PDF/XLSX/DOCX documentation).
-        data_members = [
-            m for m in members if Path(m).suffix.lower() in (".csv", ".txt")
-        ]
+        data_members = [m for m in members if Path(m).suffix.lower() in (".csv", ".txt")]
         # Prefer files containing anweb/hcpc in name.
         data_members.sort(
             key=lambda m: (

@@ -6,8 +6,9 @@ import logging
 import re
 import sqlite3
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Any
 
 import requests
 
@@ -49,7 +50,7 @@ _CODE_SPLIT_RE = re.compile(r"[,;]+")
 
 def utc_now_iso() -> str:
     """Return the current UTC timestamp in ISO-8601 format ending with 'Z'."""
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def clean_cell(value: Any) -> str:
@@ -91,12 +92,8 @@ def _parse_terminology_rows(
     fetched_at: str,
 ) -> list[dict[str, str]]:
     """Parse NLM Conditions display rows and dict extra_fields into records."""
-    ef_icd10 = (
-        extra_fields.get("icd10cm_codes") if isinstance(extra_fields, dict) else None
-    )
-    ef_synonyms = (
-        extra_fields.get("synonyms") if isinstance(extra_fields, dict) else None
-    )
+    ef_icd10 = extra_fields.get("icd10cm_codes") if isinstance(extra_fields, dict) else None
+    ef_synonyms = extra_fields.get("synonyms") if isinstance(extra_fields, dict) else None
     records: list[dict[str, str]] = []
 
     for idx, row in enumerate(rows):
@@ -217,13 +214,9 @@ class ClinicalTablesClient:
                     response=response,
                 )
                 if attempt < self.max_retries:
-                    retry_after = _parse_retry_after(
-                        response.headers.get("Retry-After")
-                    )
+                    retry_after = _parse_retry_after(response.headers.get("Retry-After"))
                     backoff = (
-                        retry_after
-                        if retry_after is not None
-                        else self.backoff_base * (2**attempt)
+                        retry_after if retry_after is not None else self.backoff_base * (2**attempt)
                     )
                     logger.warning(
                         "Retryable HTTP %d from %s. Retry %d/%d in %.1fs.",
@@ -351,9 +344,7 @@ class MedCodeHarvester:
             "ef": CONDITIONS_EXTRA_FIELDS,
             "maxList": max_list,
         }
-        total, _codes, extra_fields, rows = self.client.search(
-            CONDITIONS_ENDPOINT, params
-        )
+        total, _codes, extra_fields, rows = self.client.search(CONDITIONS_ENDPOINT, params)
         records = _parse_terminology_rows(rows, extra_fields, utc_now_iso())
 
         logger.info(
@@ -394,9 +385,7 @@ class MedCodeHarvester:
                     "count": page_size,
                     "offset": offset,
                 }
-                total, _codes, extra_fields, rows = self.client.search(
-                    CONDITIONS_ENDPOINT, params
-                )
+                total, _codes, extra_fields, rows = self.client.search(CONDITIONS_ENDPOINT, params)
                 if offset == 0:
                     first_total = total
                 if not rows:
@@ -433,9 +422,7 @@ class MedCodeHarvester:
 
         first_total, empty_upserted = _harvest_term_pages("")
         if first_total == 0 and empty_upserted == 0:
-            logger.info(
-                "Empty terms query returned 0 rows; falling back to letter prefixes a-z."
-            )
+            logger.info("Empty terms query returned 0 rows; falling back to letter prefixes a-z.")
             for letter in "abcdefghijklmnopqrstuvwxyz":
                 _harvest_term_pages(letter)
 

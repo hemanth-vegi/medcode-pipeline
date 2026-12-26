@@ -90,7 +90,11 @@ def test_download_cms_hcpcs_zip_caches_and_force_downloads(tmp_path: Path) -> No
 
 
 def test_parse_cms_hcpcs_zip_anweb_fixed_width_and_continuation(tmp_path: Path) -> None:
-    line1 = "A0021     3" + "Ambulance service, outside state per mile,".ljust(80) + "Outside state ambulance".ljust(28)
+    line1 = (
+        "A0021     3"
+        + "Ambulance service, outside state per mile,".ljust(80)
+        + "Outside state ambulance".ljust(28)
+    )
     line2 = "A0021     4" + "transport (Medicaid or non-Medicaid)".ljust(80)
     line3 = "G0432     7" + "".ljust(80) + "Eia hiv-1/hiv-2 screen".ljust(28)
     anweb_txt = "\n".join([line1, line2, line3]).encode("utf-8")
@@ -107,11 +111,11 @@ def test_parse_cms_hcpcs_zip_anweb_fixed_width_and_continuation(tmp_path: Path) 
 
 def test_parse_cms_hcpcs_zip_csv_and_unsupported_error(tmp_path: Path) -> None:
     csv_data = (
-        "HCPC,SHORT_DESCRIPTION,LONG_DESCRIPTION\n"
-        "J1815,Insulin injection,Injection, insulin, per 5 units\n"
-        "A0021,Outside state amb,\n"
-        "J1815,Duplicate,Duplicate desc\n"
-    ).encode("utf-8")
+        b"HCPC,SHORT_DESCRIPTION,LONG_DESCRIPTION\n"
+        b"J1815,Insulin injection,Injection, insulin, per 5 units\n"
+        b"A0021,Outside state amb,\n"
+        b"J1815,Duplicate,Duplicate desc\n"
+    )
     csv_zip = _make_zip_file(tmp_path / "hcpcs.zip", {"hcpcs_codes.csv": csv_data})
     records = parse_cms_hcpcs_zip(csv_zip, fetched_at="2026-12-24T00:00:00Z")
     assert [r["code"] for r in records] == ["A0021", "J1815"]

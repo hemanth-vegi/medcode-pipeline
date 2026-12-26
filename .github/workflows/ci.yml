@@ -3,10 +3,15 @@ name: CI
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  lint-and-test:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -21,20 +26,51 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run Ruff linter
+        run: ruff check .
+
+      - name: Run Ruff format check
+        run: ruff format --check .
 
       - name: Run unit tests
         run: pytest -v
 
-  docker-smoke-test:
+  security-and-docker:
     runs-on: ubuntu-latest
-    needs: test
+    needs: lint-and-test
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Build Docker image
-        run: docker build -t medcode-pipeline-api:ci .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Run Trivy vulnerability scanner (filesystem)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Build local Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: medcode-pipeline:ci-test
+
+      - name: Run Trivy vulnerability scanner (container image)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'medcode-pipeline:ci-test'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
 
       - name: Seed minimal SQLite smoke-test DB
         run: |
@@ -111,9 +147,9 @@ jobs:
 
       - name: Run container and verify HTTP 200 on /health and /
         run: |
-          docker run -d --name medcode-smoke -p 8000:8000 \
+          docker run -d --name medcode-smoke --read-only --tmpfs /tmp -p 8000:8000 \
             -v "$RUNNER_TEMP/medcode-data:/app/data:ro" \
-            medcode-pipeline-api:ci
+            medcode-pipeline:ci-test
 
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:8000/health > /tmp/health.json; then
@@ -154,3 +190,60 @@ jobs:
       - name: Clean up container
         if: always()
         run: docker rm -f medcode-smoke || true
+
+  publish-ghcr:
+    needs: security-and-docker
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Docker image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0.24.4
+        with:
+          image: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version || 'latest' }}
+          format: spdx-json
+          output-file: medcode-pipeline-sbom.spdx.json
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: medcode-pipeline-sbom.spdx.json
+          path: medcode-pipeline-sbom.spdx.json

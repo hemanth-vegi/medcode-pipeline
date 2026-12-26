@@ -112,8 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--sync-all",
         action="store_true",
         help=(
-            "Run FY 2027 sync + full terminology + full HCPCS + CSV exports "
-            "+ Data Health Check."
+            "Run FY 2027 sync + full terminology + full HCPCS + CSV exports + Data Health Check."
         ),
     )
     parser.add_argument(
@@ -256,9 +255,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if not has_targeted_mode or run_fy2027 or run_term or run_hcpcs:
             include_fy2027 = bool(
-                run_fy2027
-                or counts["icd10_fy2027_rules"] > 0
-                or counts["icd10_fy2027_changes"] > 0
+                run_fy2027 or counts["icd10_fy2027_rules"] > 0 or counts["icd10_fy2027_changes"] > 0
             )
             exports = export_all_csvs(
                 conn,

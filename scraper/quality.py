@@ -5,28 +5,22 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from .config import HEALTH_REPORT_PATH
 from .db import get_table_counts
 
-ICD10_CODE_RE = re.compile(
-    r"^(?:[A-Z][0-9][0-9A-Z]|QA[0-9])(?:\.[0-9A-Z]{1,4})?$"
-)
+ICD10_CODE_RE = re.compile(r"^(?:[A-Z][0-9][0-9A-Z]|QA[0-9])(?:\.[0-9A-Z]{1,4})?$")
 HCPCS_CODE_RE = re.compile(r"^[A-V][0-9]{4}$")
 _CODE_SPLIT_RE = re.compile(r"[,;]+")
 _MAX_EXAMPLES = 15
 
 
 def _utc_now_iso() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _is_blank(value: Any) -> bool:
@@ -66,9 +60,7 @@ def run_health_check(
     hcpcs_empty_desc = 0
     hcpcs_non_standard_examples: list[str] = []
 
-    for row in conn.execute(
-        "SELECT code, description FROM hcpcs_billing ORDER BY code ASC"
-    ):
+    for row in conn.execute("SELECT code, description FROM hcpcs_billing ORDER BY code ASC"):
         hcpcs_total += 1
         code = (row["code"] or "").strip()
         if HCPCS_CODE_RE.fullmatch(code):
@@ -185,9 +177,7 @@ def run_health_check(
     )
 
     crosswalk_pts = (
-        30.0
-        * (active_billable_matches + 0.75 * non_billable_header_matches)
-        / total_refs
+        30.0 * (active_billable_matches + 0.75 * non_billable_header_matches) / total_refs
         if total_refs > 0
         else 0.0
     )
@@ -343,9 +333,7 @@ def format_health_report_summary(report: Mapping[str, Any]) -> str:
     if cw["deprecated_examples"]:
         lines.append("  Deprecated examples  :")
         for ex in cw["deprecated_examples"][:10]:
-            lines.append(
-                f"    - {ex['code']} ({ex['condition']}): {ex['deleted_description']}"
-            )
+            lines.append(f"    - {ex['code']} ({ex['condition']}): {ex['deleted_description']}")
     if cw["unresolved_examples"]:
         lines.append("  Unresolved examples  :")
         for ex in cw["unresolved_examples"][:10]:

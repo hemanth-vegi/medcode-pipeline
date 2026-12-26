@@ -1,5 +1,7 @@
 # medcode-pipeline
 
+[![CI](https://github.com/hemanth-vegi/medcode-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/hemanth-vegi/medcode-pipeline/actions/workflows/ci.yml)
+
 A production-ready Python data harvesting, claim scrubbing, and API serving pipeline that collects public medical coding (`ICD-10-CM`), medical billing (`HCPCS Level II`), and medical terminology/crosswalk data from the **NIH/NLM Clinical Tables v3 APIs** and official **CDC FY 2027 ICD-10-CM release archives**, indexes everything in SQLite (including FTS5 full-text search), exports client-ready UTF-8 CSVs, audits claims for `Excludes1` conflicts and FY 2027 deletions, and serves an interactive **Web UI + FastAPI** service via **Docker**.
 
 **Data Health Score: `100.00 / 100.00`** (`0` invalid ICD-10-CM codes across 98,403 FY 2027 rules, including modern CDC Chapter 17 `QA0`/`QA1` genetic disorder codes and `U07`/`U09` codes).
@@ -205,11 +207,17 @@ docker build -t medcode-pipeline-api .
 docker run -p 8000:8000 -v "${PWD}\data:/app/data:ro" medcode-pipeline-api
 ```
 
-## CI
+## DevSecOps CI/CD & GHCR Publishing
 
-GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs two jobs on every push and pull request:
-1. **`test`** — installs `requirements.txt` and runs `pytest -v` on Python 3.11.
-2. **`docker-smoke-test`** — builds the `Dockerfile`, starts the container on port `8000` with a minimal seeded SQLite DB, waits for readiness, and verifies HTTP `200` on `GET /health` and `GET /` plus `Excludes1` conflict detection on `POST /v1/claims/scrub`.
+GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) implements a robust 3-stage DevSecOps pipeline:
+1. **`lint-and-test`** — sets up Python 3.11, installs `requirements-dev.txt`, runs `ruff check .`, `ruff format --check .`, and `pytest -v`.
+2. **`security-and-docker`** — runs Trivy filesystem security scans (`aquasecurity/trivy-action`), builds the hardened multi-stage container image, runs Trivy container image vulnerability scans, and executes the live container smoke test with read-only root filesystems and tmpfs support.
+3. **`publish-ghcr`** — automatically logs in to GitHub Container Registry (`ghcr.io`), builds and pushes images with SBOMs and provenance (`mode=max`), and generates downloadable SPDX SBOM artifacts (`medcode-pipeline-sbom.spdx.json`).
+
+To pull the prebuilt production container image:
+```powershell
+docker pull ghcr.io/hemanth-vegi/medcode-pipeline:latest
+```
 
 ## Data Sources & Key Quirks
 

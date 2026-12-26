@@ -5,9 +5,10 @@ from __future__ import annotations
 import csv
 import re
 import sqlite3
-from datetime import datetime, timezone
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 from .config import (
     CROSSWALK_CSV_NAME,
@@ -48,12 +49,7 @@ def _build_fts5_query(query: str) -> str:
 
 
 def _utc_now_iso() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def get_connection(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -703,9 +699,7 @@ def search_terminology(
     parsed_codes: list[list[str]] = []
     for row in term_rows:
         codes = [
-            tok.strip()
-            for tok in _CODE_SPLIT_RE.split(row["icd10_codes"] or "")
-            if tok.strip()
+            tok.strip() for tok in _CODE_SPLIT_RE.split(row["icd10_codes"] or "") if tok.strip()
         ]
         parsed_codes.append(codes)
         for c in codes:
@@ -931,9 +925,7 @@ def export_crosswalk_csv(
 
             if fy_match:
                 official_code = fy_match["code"]
-                official_desc = fy_match["long_description"] or (
-                    icd_match[1] if icd_match else ""
-                )
+                official_desc = fy_match["long_description"] or (icd_match[1] if icd_match else "")
                 is_billable: Any = fy_match["is_billable"]
                 excludes1 = fy_match["excludes1"]
                 excludes2 = fy_match["excludes2"]
@@ -1032,9 +1024,7 @@ def export_specialty_pitch_csv(
     output_path: Path | str,
 ) -> int:
     """Export a focused client pitch CSV filtered by ICD-10-CM code prefixes."""
-    clean_prefixes = sorted(
-        {p.strip().upper().replace(".", "") for p in prefixes if p.strip()}
-    )
+    clean_prefixes = sorted({p.strip().upper().replace(".", "") for p in prefixes if p.strip()})
     if not clean_prefixes:
         return 0
 
@@ -1065,9 +1055,7 @@ def export_specialty_pitch_csv(
             params,
         ).fetchall()
     else:
-        clauses = " OR ".join(
-            "REPLACE(UPPER(code), '.', '') LIKE ?" for _ in clean_prefixes
-        )
+        clauses = " OR ".join("REPLACE(UPPER(code), '.', '') LIKE ?" for _ in clean_prefixes)
         params = [f"{p}%" for p in clean_prefixes]
         columns = ["code", "description", "category_prefix", "fetched_at"]
         rows = conn.execute(

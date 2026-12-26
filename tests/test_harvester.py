@@ -34,9 +34,7 @@ def _mock_response(status_code: int, json_data=None, headers=None) -> MagicMock:
     resp.headers = headers or {}
     resp.json.return_value = json_data
     if status_code >= 400:
-        resp.raise_for_status.side_effect = requests.HTTPError(
-            f"HTTP {status_code}", response=resp
-        )
+        resp.raise_for_status.side_effect = requests.HTTPError(f"HTTP {status_code}", response=resp)
     else:
         resp.raise_for_status.return_value = None
     return resp
@@ -284,9 +282,7 @@ def test_sqlite_idempotent_upserts_and_csv_exports(tmp_path: Path) -> None:
             "client_sample_crosswalk",
         }
 
-        with (out_dir / "client_sample_crosswalk.csv").open(
-            encoding="utf-8", newline=""
-        ) as fh:
+        with (out_dir / "client_sample_crosswalk.csv").open(encoding="utf-8", newline="") as fh:
             reader = list(csv.DictReader(fh))
 
         assert list(reader[0].keys()) == [
@@ -447,8 +443,7 @@ class _FakeTerminologyClient:
         offset = int(params.get("offset", 0))
         n = max(0, min(int(params["count"]), total - offset))
         rows = [
-            [f"{params['terms']}n{offset + i}", "consumer", "E11.9?; I10?", ""]
-            for i in range(n)
+            [f"{params['terms']}n{offset + i}", "consumer", "E11.9?; I10?", ""] for i in range(n)
         ]
         extra_fields = {"synonyms": [["x", "y"]] * n, "icd10cm_codes": ["E11.9?"] * n}
         return total, [], extra_fields, rows

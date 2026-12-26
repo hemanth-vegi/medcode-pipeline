@@ -169,9 +169,21 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         upsert_hcpcs_records(
             conn,
             [
-                {"code": "G0432", "description": "Eia hiv-1/hiv-2 screen", "fetched_at": "2026-12-24T00:00:00Z"},
-                {"code": "K0001", "description": "Standard wheelchair", "fetched_at": "2026-12-24T00:00:00Z"},
-                {"code": "E2210", "description": "Wheelchair bearings", "fetched_at": "2026-12-24T00:00:00Z"},
+                {
+                    "code": "G0432",
+                    "description": "Eia hiv-1/hiv-2 screen",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "K0001",
+                    "description": "Standard wheelchair",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "code": "E2210",
+                    "description": "Wheelchair bearings",
+                    "fetched_at": "2026-12-24T00:00:00Z",
+                },
             ],
         )
         upsert_fy2027_changes(
@@ -215,7 +227,9 @@ def seeded_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return db_path
 
 
-def test_health_ok_and_degraded(seeded_db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_health_ok_and_degraded(
+    seeded_db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     client = TestClient(app)
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -383,11 +397,7 @@ def test_claims_scrub_and_csv_upload(seeded_db: Path) -> None:
     assert {"EXCLUDES1_CONFLICT", "NON_BILLABLE_HEADER", "DELETED_FY2027"}.issubset(issue_rules)
 
     # CSV upload endpoint
-    csv_payload = (
-        "claim_id,icd10_codes,hcpcs_codes\n"
-        "C1,B20; Z21,G0432\n"
-        "C2,M67.A02,K0001\n"
-    ).encode("utf-8")
+    csv_payload = b"claim_id,icd10_codes,hcpcs_codes\nC1,B20; Z21,G0432\nC2,M67.A02,K0001\n"
     up = client.post(
         "/v1/claims/scrub-csv",
         files={"file": ("demo.csv", csv_payload, "text/csv")},

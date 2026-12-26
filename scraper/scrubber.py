@@ -5,8 +5,9 @@ from __future__ import annotations
 import csv
 import re
 import sqlite3
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 from .db import normalize_code_nodot
 
@@ -16,9 +17,7 @@ _PAREN_GROUP_RE = re.compile(r"\(([^()]+)\)")
 # Matches CDC ICD-10-CM base categories including Chapter 17 QA0/QA1 and U07/U09,
 # while rejecting plain English parenthetical abbreviations like (HIV), (NOS), (NEC).
 _CODE_BASE = r"(?:[A-Z][0-9][0-9A-Z]|QA[0-9])"
-_SINGLE_EXCL_RE = re.compile(
-    rf"^({_CODE_BASE}(?:\.[0-9A-Z]{{1,4}}-?|\.-|-)?)$"
-)
+_SINGLE_EXCL_RE = re.compile(rf"^({_CODE_BASE}(?:\.[0-9A-Z]{{1,4}}-?|\.-|-)?)$")
 _RANGE_EXCL_RE = re.compile(
     rf"^({_CODE_BASE}(?:\.[0-9A-Z-]{{1,4}})?)\s*-\s*({_CODE_BASE}(?:\.[0-9A-Z-]{{1,4}})?)$"
 )
@@ -138,7 +137,9 @@ def scrub_claim(
     raw_hcpcs_list = [c for c in (hcpcs_codes or []) if c is not None and str(c).strip()]
 
     icd_nodots = sorted({normalize_code_nodot(c) for c in raw_icd_list if normalize_code_nodot(c)})
-    norm_hcpcs_set = sorted({normalize_hcpcs_code(c) for c in raw_hcpcs_list if normalize_hcpcs_code(c)})
+    norm_hcpcs_set = sorted(
+        {normalize_hcpcs_code(c) for c in raw_hcpcs_list if normalize_hcpcs_code(c)}
+    )
 
     # Batch-fetch ICD-10 FY 2027 rules.
     rules_by_nodot: dict[str, sqlite3.Row] = {}
@@ -416,9 +417,7 @@ def _summarize_conflicts(report: Mapping[str, Any]) -> str:
     conflicts = report.get("conflicts", [])
     if not conflicts:
         return ""
-    return "; ".join(
-        f"{c['code_a']} vs {c['code_b']} (Excludes1)" for c in conflicts
-    )
+    return "; ".join(f"{c['code_a']} vs {c['code_b']} (Excludes1)" for c in conflicts)
 
 
 def scrub_csv_rows(
@@ -466,9 +465,7 @@ def scrub_csv_file(
     with in_path.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         if not reader.fieldnames or "icd10_codes" not in reader.fieldnames:
-            raise ValueError(
-                f"Input CSV '{in_path}' must include an 'icd10_codes' header column."
-            )
+            raise ValueError(f"Input CSV '{in_path}' must include an 'icd10_codes' header column.")
         fieldnames = get_scrubbed_csv_fieldnames(reader.fieldnames)
         audited_rows = scrub_csv_rows(conn, reader)
 

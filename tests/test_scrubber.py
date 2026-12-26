@@ -218,7 +218,9 @@ def test_scrub_claim_b20_z21_excludes1_and_full_demo_claim(tmp_path: Path) -> No
         assert "EXCLUDES1_CONFLICT" in rules_by_code["B20 / Z21"]
         assert "NON_BILLABLE_HEADER" in rules_by_code["Z20"]
         assert "DELETED_FY2027" in rules_by_code["M72.2"]
-        m72_issue = next(i for i in demo["issues"] if i["code"] == "M72.2" and i["rule"] == "DELETED_FY2027")
+        m72_issue = next(
+            i for i in demo["issues"] if i["code"] == "M72.2" and i["rule"] == "DELETED_FY2027"
+        )
         assert "Plantar fascial fibromatosis" in m72_issue["message"]
         assert "UNKNOWN_CODE" in rules_by_code["BAD99"]
 
@@ -290,10 +292,7 @@ def test_scrub_csv_rows_and_file(tmp_path: Path) -> None:
         in_csv = tmp_path / "in.csv"
         out_csv = tmp_path / "out.csv"
         in_csv.write_text(
-            "claim_id,icd10_codes,hcpcs_codes\n"
-            "C1,Z20,\n"
-            "C2,M72.2,\n"
-            "C3,M67.A02,K0001\n",
+            "claim_id,icd10_codes,hcpcs_codes\nC1,Z20,\nC2,M72.2,\nC3,M67.A02,K0001\n",
             encoding="utf-8",
         )
         written = scrub_csv_file(conn, in_csv, out_csv)

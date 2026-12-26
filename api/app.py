@@ -7,8 +7,9 @@ import io
 import os
 import re
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -306,8 +307,7 @@ def search_icd10(
             detail={
                 "error": "fts_index_unavailable",
                 "message": (
-                    f"FTS5 search index unavailable ({exc}). "
-                    "Run `python main.py --build-index`."
+                    f"FTS5 search index unavailable ({exc}). Run `python main.py --build-index`."
                 ),
             },
         ) from exc

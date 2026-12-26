@@ -10,9 +10,10 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
-from datetime import datetime, timezone
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Any, Callable, Mapping, Sequence
+from typing import IO, Any
 from urllib.parse import urljoin
 
 import requests
@@ -50,12 +51,7 @@ _RULE_TAGS = (
 
 
 def _utc_now_iso() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _collapse_ws(text: str) -> str:
@@ -408,9 +404,7 @@ def merge_fy2027_rules(
                 "excludes1": entry.get("excludes1", "") if entry else "",
                 "excludes2": entry.get("excludes2", "") if entry else "",
                 "code_first": entry.get("code_first", "") if entry else "",
-                "use_additional_code": (
-                    entry.get("use_additional_code", "") if entry else ""
-                ),
+                "use_additional_code": (entry.get("use_additional_code", "") if entry else ""),
                 "fetched_at": ts,
             }
         )
@@ -494,9 +488,7 @@ def parse_addenda_text(
                         "code": code,
                         "change_type": change_type,
                         "description": desc,
-                        "section_context": _build_section_context(
-                            code, flag, tabular_map
-                        ),
+                        "section_context": _build_section_context(code, flag, tabular_map),
                         "fetched_at": ts,
                     }
                 )
@@ -510,9 +502,7 @@ def parse_addenda_text(
                         "code": code,
                         "change_type": change_type,
                         "description": desc,
-                        "section_context": _build_section_context(
-                            code, flag, tabular_map
-                        ),
+                        "section_context": _build_section_context(code, flag, tabular_map),
                         "fetched_at": ts,
                     }
                 )
@@ -558,9 +548,7 @@ def sync_fy2027(
 
     # 1. Parse official order file (*order*2027*.txt, excluding addenda).
     with zipfile.ZipFile(archives["descriptions"], "r") as zf_desc:
-        order_member = find_zip_member(
-            zf_desc, "*order*2027*.txt", exclude_substring="addenda"
-        )
+        order_member = find_zip_member(zf_desc, "*order*2027*.txt", exclude_substring="addenda")
         if not order_member:
             raise FileNotFoundError(
                 f"Could not locate *order*2027*.txt inside {archives['descriptions']}"

@@ -9,9 +9,7 @@ RAW_HCPCS_DIR = DATA_DIR / "raw" / "hcpcs"
 DEFAULT_DB_PATH = DATA_DIR / "medical_coding.db"
 HEALTH_REPORT_PATH = DATA_DIR / "health_report.json"
 
-CDC_FY2027_BASE_URL = (
-    "https://ftp.cdc.gov/pub/health_statistics/nchs/publications/ICD10CM/2027/"
-)
+CDC_FY2027_BASE_URL = "https://ftp.cdc.gov/pub/health_statistics/nchs/publications/ICD10CM/2027/"
 CDC_FY2027_ARCHIVES = {
     "descriptions": "icd10cm-code-descriptions-2027.zip",
     "tabular": "icd10cm-table-and-index-2027.zip",
@@ -54,8 +52,7 @@ CONDITIONS_EXTRA_FIELDS = "icd10cm_codes,synonyms"
 # Polite scraping and retry defaults.
 DEFAULT_HEADERS = {
     "User-Agent": (
-        "medcode-pipeline/1.0 "
-        "(+https://clinicaltables.nlm.nih.gov; polite-research-harvester)"
+        "medcode-pipeline/1.0 (+https://clinicaltables.nlm.nih.gov; polite-research-harvester)"
     ),
     "Accept": "application/json",
 }

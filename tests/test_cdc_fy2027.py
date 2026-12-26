@@ -197,7 +197,9 @@ def test_parse_addenda_text_pairs_revisions_and_stops_at_footer() -> None:
 
 
 def test_find_zip_member_and_download_cache(tmp_path: Path) -> None:
-    zip_bytes = _make_zip_bytes("icd10cm-table-and-index-2027/icd10cm-tabular_-2027.xml", b"<root/>")
+    zip_bytes = _make_zip_bytes(
+        "icd10cm-table-and-index-2027/icd10cm-tabular_-2027.xml", b"<root/>"
+    )
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         found = find_zip_member(zf, "*tabular*2027*.xml")
     assert found == "icd10cm-table-and-index-2027/icd10cm-tabular_-2027.xml"
