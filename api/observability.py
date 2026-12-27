@@ -90,9 +90,22 @@ EXCLUDES1_CONFLICTS_TOTAL = Counter(
     registry=REGISTRY,
 )
 
+CODE_FIRST_VIOLATIONS_TOTAL = Counter(
+    "medcode_code_first_violations_total",
+    "Total Code First sequencing violations caught across scrubbed claims.",
+    registry=REGISTRY,
+)
+
 FTS_SEARCH_DURATION_SECONDS = Histogram(
     "medcode_fts_search_duration_seconds",
     "Latency of SQLite FTS5 ICD-10-CM searches in seconds.",
+    buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0),
+    registry=REGISTRY,
+)
+
+HYBRID_SEARCH_DURATION_SECONDS = Histogram(
+    "medcode_hybrid_search_duration_seconds",
+    "Latency of 3-signal Hybrid RRF ICD-10-CM searches in seconds.",
     buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0),
     registry=REGISTRY,
 )

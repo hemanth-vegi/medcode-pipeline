@@ -39,6 +39,7 @@ COPY --from=builder /opt/venv /opt/venv
 COPY scraper/ ./scraper/
 COPY api/ ./api/
 COPY api/static/ ./api/static/
+COPY eval/ ./eval/
 COPY main.py ./main.py
 COPY data/.gitkeep ./data/.gitkeep
 RUN test -f /app/api/static/index.html && chown -R appuser:appgroup /app

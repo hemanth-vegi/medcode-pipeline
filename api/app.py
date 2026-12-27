@@ -20,10 +20,12 @@ from pydantic import BaseModel, Field
 
 from api.observability import (
     CLAIMS_SCRUBBED_TOTAL,
+    CODE_FIRST_VIOLATIONS_TOTAL,
     EXCLUDES1_CONFLICTS_TOTAL,
     FTS_SEARCH_DURATION_SECONDS,
     HTTP_REQUEST_DURATION_SECONDS,
     HTTP_REQUESTS_TOTAL,
+    HYBRID_SEARCH_DURATION_SECONDS,
     REGISTRY,
     configure_json_logging,
     get_trace_context,
@@ -42,6 +44,7 @@ from scraper.db import (
     search_terminology,
     validate_icd10_batch,
 )
+from scraper.hybrid_search import hybrid_search_icd10
 from scraper.quality import run_health_check
 from scraper.scrubber import (
     get_scrubbed_csv_fieldnames,
@@ -163,6 +166,30 @@ class ICD10SearchResponse(BaseModel):
     limit: int
     offset: int
     results: list[ICD10SearchItem]
+
+
+class HybridSearchItem(BaseModel):
+    code: str
+    code_nodot: str
+    billable: bool
+    short_description: str
+    long_description: str
+    chapter_desc: str
+    excludes1: str = ""
+    excludes2: str = ""
+    rrf_score: float
+    match_reasons: list[str]
+
+
+class HybridSearchResponse(BaseModel):
+    query: str
+    normalized_query: str
+    corrected_terms: list[str]
+    expanded_terms: list[str]
+    billable_only: bool
+    total: int
+    latency_ms: float
+    items: list[HybridSearchItem]
 
 
 class HCPCSDetailResponse(BaseModel):
@@ -406,6 +433,47 @@ def search_icd10(
     )
 
 
+@app.get("/v1/icd10/hybrid-search", response_model=HybridSearchResponse, tags=["icd10"])
+def search_icd10_hybrid(
+    q: str = Query(
+        ...,
+        min_length=1,
+        description="Clinical, lay-symptom, or typo-tolerant hybrid RRF search query.",
+    ),
+    billable_only: bool = Query(False, description="Restrict results to billable codes."),
+    limit: int = Query(10, ge=1, le=100),
+    conn: sqlite3.Connection = _DB_DEP,
+) -> HybridSearchResponse:
+    """3-signal Hybrid Clinical Search (FTS5 BM25 + Terminology Bridge + Trigram Typo RRF)."""
+    hybrid_start = time.perf_counter()
+    try:
+        with get_tracer().start_as_current_span("search.hybrid_rrf") as span:
+            span.set_attribute("query_len", len(q))
+            span.set_attribute("billable_only", billable_only)
+            payload = hybrid_search_icd10(
+                conn,
+                query=q,
+                billable_only=billable_only,
+                limit=limit,
+            )
+            span.set_attribute("result_count", len(payload["items"]))
+            span.set_attribute("corrected_count", len(payload["corrected_terms"]))
+            span.set_attribute("expanded_count", len(payload["expanded_terms"]))
+    finally:
+        HYBRID_SEARCH_DURATION_SECONDS.observe(time.perf_counter() - hybrid_start)
+
+    return HybridSearchResponse(
+        query=payload["query"],
+        normalized_query=payload["normalized_query"],
+        corrected_terms=payload["corrected_terms"],
+        expanded_terms=payload["expanded_terms"],
+        billable_only=payload["billable_only"],
+        total=payload["total"],
+        latency_ms=payload["latency_ms"],
+        items=[HybridSearchItem(**item) for item in payload["items"]],
+    )
+
+
 @app.post(
     "/v1/icd10/validate-batch",
     response_model=BatchValidateResponse,
@@ -508,15 +576,23 @@ def scrub_single_claim(
         )
         claim_status = result["claim_status"]
         excludes1_conflicts = len(result.get("conflicts", []))
+        code_first_violations = sum(
+            1 for iss in result.get("issues", []) if iss.get("rule") == "CODE_FIRST_VIOLATION"
+        )
+        denial_risk_score = int(result.get("denial_risk_score", 0))
         span.set_attribute("icd10_count", len(payload.icd10_codes))
         span.set_attribute("hcpcs_count", len(payload.hcpcs_codes))
         span.set_attribute("claim_status", claim_status)
         span.set_attribute("error_count", result["error_count"])
         span.set_attribute("excludes1_conflicts", excludes1_conflicts)
+        span.set_attribute("code_first_violations", code_first_violations)
+        span.set_attribute("denial_risk_score", denial_risk_score)
 
     CLAIMS_SCRUBBED_TOTAL.labels(claim_status=claim_status).inc()
     if excludes1_conflicts > 0:
         EXCLUDES1_CONFLICTS_TOTAL.inc(excludes1_conflicts)
+    if code_first_violations > 0:
+        CODE_FIRST_VIOLATIONS_TOTAL.inc(code_first_violations)
 
     return result
 
@@ -554,14 +630,21 @@ def _scrub_csv_in_worker(
                 excludes1_conflicts = len(
                     [part for part in conflicts_text.split(";") if part.strip()]
                 )
+                issue_summary_text = str(out_row.get("issue_summary") or "")
+                code_first_violations = issue_summary_text.count("CODE_FIRST_VIOLATION:")
+                denial_risk_score = int(out_row.get("denial_risk_score", 0))
                 span.set_attribute("icd10_count", icd_count)
                 span.set_attribute("hcpcs_count", hcpcs_count)
                 span.set_attribute("claim_status", claim_status)
                 span.set_attribute("error_count", error_count)
                 span.set_attribute("excludes1_conflicts", excludes1_conflicts)
+                span.set_attribute("code_first_violations", code_first_violations)
+                span.set_attribute("denial_risk_score", denial_risk_score)
             CLAIMS_SCRUBBED_TOTAL.labels(claim_status=claim_status).inc()
             if excludes1_conflicts > 0:
                 EXCLUDES1_CONFLICTS_TOTAL.inc(excludes1_conflicts)
+            if code_first_violations > 0:
+                CODE_FIRST_VIOLATIONS_TOTAL.inc(code_first_violations)
             audited_rows.append(out_row)
     finally:
         conn.close()

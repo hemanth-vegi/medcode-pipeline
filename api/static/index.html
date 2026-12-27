@@ -615,6 +615,33 @@
       gap: 0.35rem;
     }
 
+    .replacement-box {
+      margin-block-start: 0.35rem;
+      padding: 0.5rem 0.65rem;
+      border-radius: 8px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      display: grid;
+      gap: 0.3rem;
+      inline-size: 100%;
+    }
+
+    .replacement-title {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--ink-muted);
+    }
+
+    .search-insights {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      margin-block-end: 0.75rem;
+    }
+
     .pagination {
       display: flex;
       flex-wrap: wrap;
@@ -832,7 +859,7 @@
         <div class="panel-body">
           <div class="card">
             <h2>Live Code Search</h2>
-            <p class="subtitle">Search 98k+ FY 2027 ICD-10-CM rules (with FTS5 ranking &amp; Excludes1/Excludes2 flags) or the full HCPCS Level II billing catalog.</p>
+            <p class="subtitle">Search 98k+ FY 2027 ICD-10-CM rules via 3-Signal Hybrid Clinical Search (RRF) or Exact FTS5, plus the full HCPCS Level II billing catalog.</p>
 
             <search>
               <form id="search-form" class="form-grid" aria-label="Medical code search">
@@ -849,6 +876,18 @@
                     </label>
                   </fieldset>
 
+                  <fieldset id="search-mode-wrap" class="inline-fieldset">
+                    <legend>Engine</legend>
+                    <label class="check-label">
+                      <input type="radio" name="search_mode" value="hybrid" checked>
+                      Hybrid Clinical Search (RRF)
+                    </label>
+                    <label class="check-label">
+                      <input type="radio" name="search_mode" value="fts5">
+                      Exact FTS5
+                    </label>
+                  </fieldset>
+
                   <label id="billable-toggle-wrap" class="check-label">
                     <input type="checkbox" id="billable-only">
                     Billable only
@@ -856,7 +895,7 @@
                 </div>
 
                 <div class="field">
-                  <label for="search-input">Search keyword or code</label>
+                  <label for="search-input">Search clinical term, lay symptom, typo, or code</label>
                   <div class="search-bar">
                     <input
                       type="search"
@@ -866,7 +905,7 @@
                       autocapitalize="none"
                       spellcheck="false"
                       enterkeyhint="search"
-                      placeholder="e.g., plantar fasciitis, HIV, QA0, U07.1, wheelchair"
+                      placeholder="e.g., high blood sugar, heel pain, diabetis, plantar fasciitis, QA0, wheelchair"
                       required
                     >
                     <button type="submit" id="search-submit" class="btn btn-primary">Search</button>
@@ -875,10 +914,11 @@
 
                 <div class="chips" aria-label="Quick search examples">
                   <span class="hint">Try:</span>
-                  <button type="button" class="chip" data-catalog="icd10" data-query="plantar fasciitis">plantar fasciitis</button>
-                  <button type="button" class="chip" data-catalog="icd10" data-query="HIV">HIV</button>
-                  <button type="button" class="chip" data-catalog="icd10" data-query="QA0">QA0 (modern CDC)</button>
-                  <button type="button" class="chip" data-catalog="icd10" data-query="U07.1">U07.1 (COVID-19)</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-mode="hybrid" data-query="high blood sugar">high blood sugar (lay term)</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-mode="hybrid" data-query="heel pain">heel pain (FY27 bridge)</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-mode="hybrid" data-query="diabetis">diabetis (typo recovery)</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-mode="hybrid" data-query="plantar fasciitis">plantar fasciitis</button>
+                  <button type="button" class="chip" data-catalog="icd10" data-mode="fts5" data-query="QA0">QA0 (Exact FTS5)</button>
                   <button type="button" class="chip" data-catalog="hcpcs" data-query="wheelchair">wheelchair (HCPCS)</button>
                 </div>
               </form>
@@ -889,6 +929,7 @@
           <div id="search-error" class="alert-error" hidden></div>
 
           <div id="search-results-card" class="card" hidden>
+            <div id="search-insights" class="search-insights" hidden></div>
             <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="search-caption">
               <table>
                 <caption id="search-caption">Search results</caption>
@@ -911,12 +952,12 @@
       <section role="tabpanel" id="panel-scrubber" aria-labelledby="tab-scrubber" hidden="until-found">
         <div class="panel-body">
           <div class="card">
-            <h2>ICD-10-CM + HCPCS Claim Scrubber</h2>
-            <p class="subtitle">Audit a claim for unknown codes, FY 2027 deleted codes, non-billable headers, and pairwise Excludes1 mutual-exclusion conflicts.</p>
+            <h2>ICD-10-CM + HCPCS Claim Scrubber (Rules Engine v2)</h2>
+            <p class="subtitle">Audit a claim for FY 2027 deleted codes (with replacement suggestions), Code First sequencing violations, Excludes1 conflicts, Excludes2 notes, non-billable headers, duplicate codes, and Denial Risk Score.</p>
 
             <form id="scrub-form" class="form-grid" aria-label="Single claim scrubber">
               <div class="field">
-                <label for="scrub-icd10">ICD-10-CM diagnosis codes (comma or semicolon separated)</label>
+                <label for="scrub-icd10">ICD-10-CM diagnosis codes (ordered primary first; comma or semicolon separated)</label>
                 <textarea
                   id="scrub-icd10"
                   name="icd10_codes"
@@ -926,7 +967,7 @@
                   aria-describedby="scrub-icd-hint"
                   placeholder="B20, Z21, Z20, M72.2, M67.A02"
                 ></textarea>
-                <span id="scrub-icd-hint" class="hint">Accepts dotted or dotless codes (e.g., Z206 normalizes to Z20.6).</span>
+                <span id="scrub-icd-hint" class="hint">Accepts dotted or dotless codes (e.g., Z206 normalizes to Z20.6). Primary diagnosis is index 0 for Code First checks.</span>
               </div>
 
               <div class="field">
@@ -946,6 +987,7 @@
               <div class="row-controls">
                 <button type="submit" id="scrub-submit" class="btn btn-primary">Scrub Claim</button>
                 <button type="button" id="load-demo-btn" class="btn btn-secondary">Load Demo Claim (B20, Z21, Z20, M72.2, M67.A02)</button>
+                <button type="button" id="load-seq-demo-btn" class="btn btn-secondary">Load Sequencing &amp; Excludes2 Demo (F02.80, G30.9, J02.0, J31.2)</button>
                 <button type="button" id="clear-scrub-btn" class="btn btn-secondary">Clear</button>
               </div>
             </form>
@@ -1090,7 +1132,7 @@
       "use strict";
 
       const PAGE_SIZE = 20;
-      let searchState = { catalog: "icd10", q: "", billableOnly: false, offset: 0, total: 0 };
+      let searchState = { catalog: "icd10", mode: "hybrid", q: "", billableOnly: false, offset: 0, total: 0 };
       let healthLoaded = false;
 
       // Utility DOM helpers (safe textContent only; never interpolate untrusted HTML)
@@ -1188,6 +1230,8 @@
       const searchInput = document.getElementById("search-input");
       const billableOnlyCheck = document.getElementById("billable-only");
       const billableWrap = document.getElementById("billable-toggle-wrap");
+      const searchModeWrap = document.getElementById("search-mode-wrap");
+      const searchInsights = document.getElementById("search-insights");
       const searchResultsCard = document.getElementById("search-results-card");
       const searchThead = document.getElementById("search-thead");
       const searchTbody = document.getElementById("search-tbody");
@@ -1203,9 +1247,16 @@
         return checked ? checked.value : "icd10";
       }
 
+      function getSelectedSearchMode() {
+        const checked = document.querySelector('input[name="search_mode"]:checked');
+        return checked ? checked.value : "hybrid";
+      }
+
       document.querySelectorAll('input[name="catalog"]').forEach((radio) => {
         radio.addEventListener("change", () => {
-          billableWrap.hidden = getSelectedCatalog() !== "icd10";
+          const isIcd = getSelectedCatalog() === "icd10";
+          billableWrap.hidden = !isIcd;
+          searchModeWrap.hidden = !isIcd;
         });
       });
 
@@ -1214,7 +1265,13 @@
           const cat = chip.dataset.catalog;
           const radio = document.querySelector(`input[name="catalog"][value="${cat}"]`);
           if (radio) radio.checked = true;
-          billableWrap.hidden = cat !== "icd10";
+          const isIcd = cat === "icd10";
+          billableWrap.hidden = !isIcd;
+          searchModeWrap.hidden = !isIcd;
+          if (chip.dataset.mode) {
+            const modeRadio = document.querySelector(`input[name="search_mode"][value="${chip.dataset.mode}"]`);
+            if (modeRadio) modeRadio.checked = true;
+          }
           searchInput.value = chip.dataset.query;
           runSearch(0);
         });
@@ -1226,29 +1283,46 @@
       });
 
       searchPrev.addEventListener("click", () => {
+        if (searchState.catalog === "icd10" && searchState.mode === "hybrid") return;
         const nextOffset = Math.max(0, searchState.offset - PAGE_SIZE);
         runSearch(nextOffset);
       });
 
       searchNext.addEventListener("click", () => {
+        if (searchState.catalog === "icd10" && searchState.mode === "hybrid") return;
         if (searchState.offset + PAGE_SIZE < searchState.total) {
           runSearch(searchState.offset + PAGE_SIZE);
         }
       });
 
+      function matchReasonLabel(reason) {
+        if (reason === "fts5_bm25") return ["FTS5 BM25", "info"];
+        if (reason === "terminology_bridge") return ["Terminology Bridge", "ok"];
+        if (reason === "trigram_typo_recovery") return ["Trigram Typo Recovery", "warn"];
+        return [reason, "info"];
+      }
+
       async function runSearch(offset) {
         const q = searchInput.value.trim();
         if (!q) return;
         const catalog = getSelectedCatalog();
+        const mode = getSelectedSearchMode();
         const billableOnly = billableOnlyCheck.checked;
-        searchState = { catalog, q, billableOnly, offset, total: 0 };
+        searchState = { catalog, mode, q, billableOnly, offset, total: 0 };
 
         showError("search-error", "");
         searchSubmit.disabled = true;
 
         try {
           let url;
-          if (catalog === "icd10") {
+          if (catalog === "icd10" && mode === "hybrid") {
+            const params = new URLSearchParams({
+              q,
+              billable_only: String(billableOnly),
+              limit: String(PAGE_SIZE),
+            });
+            url = `/v1/icd10/hybrid-search?${params}`;
+          } else if (catalog === "icd10") {
             const params = new URLSearchParams({
               q,
               billable_only: String(billableOnly),
@@ -1272,7 +1346,7 @@
           }
 
           searchState.total = data.total;
-          renderSearchResults(catalog, data);
+          renderSearchResults(catalog, mode, data);
         } catch (err) {
           searchResultsCard.hidden = true;
           showError("search-error", err.message);
@@ -1281,12 +1355,100 @@
         }
       }
 
-      function renderSearchResults(catalog, data) {
+      function renderSearchResults(catalog, mode, data) {
         searchThead.replaceChildren();
         searchTbody.replaceChildren();
+        searchInsights.replaceChildren();
+        searchInsights.hidden = true;
+
+        if (catalog === "icd10" && mode === "hybrid") {
+          const items = Array.isArray(data.items) ? data.items : [];
+          searchCaption.textContent = `Hybrid Clinical Search (RRF) matches for "${data.query}" (${data.total.toLocaleString()} fused candidates)`;
+
+          const insightBadges = [badge(`Hybrid RRF · ${Number(data.latency_ms || 0).toFixed(1)} ms`, "info")];
+          if (Array.isArray(data.corrected_terms) && data.corrected_terms.length > 0) {
+            for (const corr of data.corrected_terms) {
+              insightBadges.push(badge(`Typo recovery → ${corr}`, "warn"));
+            }
+          }
+          if (Array.isArray(data.expanded_terms) && data.expanded_terms.length > 0) {
+            for (const exp of data.expanded_terms) {
+              insightBadges.push(badge(`Clinical expansion → ${exp}`, "ok"));
+            }
+          }
+          for (const b of insightBadges) {
+            searchInsights.appendChild(b);
+          }
+          searchInsights.hidden = false;
+
+          searchThead.appendChild(
+            el("tr", {}, [
+              el("th", { scope: "col", text: "Code" }),
+              el("th", { scope: "col", text: "Status" }),
+              el("th", { scope: "col", text: "Description" }),
+              el("th", { scope: "col", text: "Signals & Rules" }),
+              el("th", { scope: "col", text: "Details" }),
+            ])
+          );
+          if (items.length === 0) {
+            searchTbody.appendChild(
+              el("tr", {}, [
+                el("td", { colspan: "5", className: "empty-state", text: "No matching ICD-10-CM codes found." }),
+              ])
+            );
+          } else {
+            for (const row of items) {
+              const signalBadges = [];
+              if (Array.isArray(row.match_reasons)) {
+                for (const reason of row.match_reasons) {
+                  const [lbl, variant] = matchReasonLabel(reason);
+                  signalBadges.push(badge(lbl, variant));
+                }
+              }
+              if (row.excludes1 && row.excludes1.trim()) {
+                signalBadges.push(badge("Excludes1", "ex1"));
+              }
+              if (row.excludes2 && row.excludes2.trim()) {
+                signalBadges.push(badge("Excludes2", "info"));
+              }
+              signalBadges.push(
+                el("span", { className: "hint mono", text: `RRF ${Number(row.rrf_score || 0).toFixed(4)}` })
+              );
+
+              const detailBtn = el("button", {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                text: "Inspect",
+                "aria-label": `Inspect rules for ${row.code}`,
+              });
+              detailBtn.addEventListener("click", () => openCodeDetail(row.code));
+
+              searchTbody.appendChild(
+                el("tr", {}, [
+                  el("th", { scope: "row", text: row.code }),
+                  el("td", { "data-label": "Status" }, [
+                    row.billable ? badge("Billable", "ok") : badge("Header", "warn"),
+                  ]),
+                  el("td", { "data-label": "Description", text: row.long_description || row.short_description }),
+                  el("td", { "data-label": "Signals & Rules" }, [
+                    el("div", { className: "badge-group" }, signalBadges),
+                  ]),
+                  el("td", { "data-label": "Details" }, [detailBtn]),
+                ])
+              );
+            }
+          }
+
+          searchPageInfo.textContent = `Showing top ${items.length.toLocaleString()} RRF results of ${data.total.toLocaleString()} candidate(s)`;
+          searchPrev.disabled = true;
+          searchNext.disabled = true;
+          searchResultsCard.hidden = false;
+          searchStatus.textContent = `Found ${data.total} hybrid RRF candidates for ${data.query}.`;
+          return;
+        }
 
         if (catalog === "icd10") {
-          searchCaption.textContent = `ICD-10-CM FY 2027 matches for "${data.query}" (${data.total.toLocaleString()} total)`;
+          searchCaption.textContent = `Exact FTS5 ICD-10-CM FY 2027 matches for "${data.query}" (${data.total.toLocaleString()} total)`;
           searchThead.appendChild(
             el("tr", {}, [
               el("th", { scope: "col", text: "Code" }),
@@ -1467,6 +1629,12 @@
         runClaimScrub();
       });
 
+      document.getElementById("load-seq-demo-btn").addEventListener("click", () => {
+        scrubIcdInput.value = "F02.80, G30.9, J02.0, J31.2";
+        scrubHcpcsInput.value = "G0432, G0432";
+        runClaimScrub();
+      });
+
       document.getElementById("clear-scrub-btn").addEventListener("click", () => {
         scrubIcdInput.value = "";
         scrubHcpcsInput.value = "";
@@ -1513,22 +1681,82 @@
 
       function ruleBadge(rule) {
         if (rule === "EXCLUDES1_CONFLICT") return badge(rule, "ex1");
-        if (rule === "NON_BILLABLE_HEADER") return badge(rule, "warn");
+        if (
+          rule === "NON_BILLABLE_HEADER" ||
+          rule === "USE_ADDITIONAL_CODE_MISSING" ||
+          rule === "DUPLICATE_CODE"
+        ) {
+          return badge(rule, "warn");
+        }
+        if (rule === "EXCLUDES2_NOTE" || rule === "CODE_FIRST_NOTE") {
+          return badge(rule, "info");
+        }
         return badge(rule, "error");
+      }
+
+      function severityVariant(sev) {
+        if (sev === "OK") return "ok";
+        if (sev === "INFO") return "info";
+        if (sev === "WARNING") return "warn";
+        return "error";
+      }
+
+      function riskVariant(level) {
+        if (level === "LOW") return "ok";
+        if (level === "MEDIUM") return "warn";
+        return "error";
+      }
+
+      function renderReplacementSuggestions(replacements) {
+        if (!Array.isArray(replacements) || replacements.length === 0) return null;
+        const list = el("ul", { className: "issue-list" });
+        for (const rep of replacements.slice(0, 4)) {
+          const inspectBtn = el("button", {
+            type: "button",
+            className: "chip mono",
+            text: rep.code,
+            "aria-label": `Inspect suggested replacement ${rep.code}`,
+          });
+          inspectBtn.addEventListener("click", () => openCodeDetail(rep.code));
+          const pct = `${Math.round(Number(rep.confidence || 0) * 100)}%`;
+          list.appendChild(
+            el("li", { className: "issue-item" }, [
+              inspectBtn,
+              el("span", { text: rep.description || "" }),
+              badge(`${pct} · ${rep.reason || "match"}`, "ok"),
+            ])
+          );
+        }
+        return el("div", { className: "replacement-box" }, [
+          el("div", { className: "replacement-title", text: "Suggested FY 2027 Billable Replacements" }),
+          list,
+        ]);
       }
 
       function renderScrubReport(report) {
         const passed = report.claim_status === "PASS";
+        const riskScore = Number(report.denial_risk_score ?? 0);
+        const riskLevel = report.denial_risk_level || "LOW";
+        const warnCount = Number(report.warning_count ?? 0);
+        const infoCount = Number(report.info_count ?? 0);
+
         scrubBanner.className = `banner ${passed ? "banner-pass" : "banner-fail"}`;
         scrubBanner.replaceChildren(
           el("div", { className: "banner-title" }, [
             badge(passed ? "✓ PASS" : "✕ FAIL", passed ? "ok" : "error"),
-            el("span", { text: passed ? "Claim passed all coding checks" : `Claim failed with ${report.error_count} error(s)` }),
+            el("span", {
+              text: passed
+                ? "Claim passed blocking coding checks"
+                : `Claim failed with ${report.error_count} blocking error(s)`,
+            }),
           ]),
           el("div", { className: "badge-group" }, [
+            badge(`Denial Risk: ${riskScore}/100 (${riskLevel})`, riskVariant(riskLevel)),
+            badge(`${warnCount} Warning(s)`, warnCount > 0 ? "warn" : "ok"),
+            badge(`${infoCount} Note(s)`, "info"),
             badge(`${report.icd10_codes.length} ICD-10`, "info"),
             badge(`${report.hcpcs_codes.length} HCPCS`, "info"),
-            badge(`${report.conflicts.length} Excludes1 conflict(s)`, report.conflicts.length > 0 ? "ex1" : "ok"),
+            badge(`${report.conflicts.length} Excludes1`, report.conflicts.length > 0 ? "ex1" : "ok"),
           ])
         );
 
@@ -1561,24 +1789,37 @@
             else if (r.is_billable === false && !r.deleted_fy2027) statusBadges.push(badge("Header", "warn"));
             else if (r.is_billable === false && r.deleted_fy2027) statusBadges.push(badge("Now Header", "warn"));
 
-            const findingsCell = r.issues.length === 0
-              ? badge("No issues", "ok")
-              : el("ul", { className: "issue-list" }, r.issues.map((iss) =>
-                  el("li", { className: "issue-item" }, [
-                    ruleBadge(iss.rule),
-                    el("span", { text: iss.message }),
-                  ])
-                ));
+            const findingsChildren = [];
+            if (r.issues.length === 0) {
+              findingsChildren.push(badge("No issues", "ok"));
+            } else {
+              findingsChildren.push(
+                el(
+                  "ul",
+                  { className: "issue-list" },
+                  r.issues.map((iss) =>
+                    el("li", { className: "issue-item" }, [
+                      ruleBadge(iss.rule),
+                      el("span", { text: iss.message }),
+                    ])
+                  )
+                )
+              );
+            }
+            const replBox = renderReplacementSuggestions(r.suggested_replacements);
+            if (replBox) {
+              findingsChildren.push(replBox);
+            }
 
             scrubIcdTbody.appendChild(
               el("tr", {}, [
                 el("th", { scope: "row", text: r.normalized_code }),
                 el("td", { "data-label": "Status" }, [el("div", { className: "badge-group" }, statusBadges)]),
                 el("td", { "data-label": "Severity" }, [
-                  badge(r.severity, r.severity === "OK" ? "ok" : "error"),
+                  badge(r.severity, severityVariant(r.severity)),
                 ]),
                 el("td", { "data-label": "Description", text: r.description || "—" }),
-                el("td", { "data-label": "Findings" }, [findingsCell]),
+                el("td", { "data-label": "Findings" }, findingsChildren),
               ])
             );
           }
@@ -1599,7 +1840,7 @@
             scrubHcpcsTbody.appendChild(
               el("tr", {}, [
                 el("th", { scope: "row", text: r.normalized_code }),
-                el("td", { "data-label": "Severity" }, [badge(r.severity, r.severity === "OK" ? "ok" : "error")]),
+                el("td", { "data-label": "Severity" }, [badge(r.severity, severityVariant(r.severity))]),
                 el("td", { "data-label": "Description", text: r.description || "—" }),
                 el("td", { "data-label": "Findings" }, [findingsCell]),
               ])
@@ -1611,7 +1852,7 @@
         }
 
         scrubOutput.hidden = false;
-        scrubStatus.textContent = `Claim status ${report.claim_status}, ${report.error_count} error(s), ${report.conflicts.length} conflict(s).`;
+        scrubStatus.textContent = `Claim status ${report.claim_status}, risk ${riskScore}/100 (${riskLevel}), ${report.error_count} error(s).`;
       }
 
       // CSV Parsing (RFC 4180 compliant minimal parser for safe preview)

@@ -34,6 +34,9 @@ from scraper.db import (
 from scraper.db import (
     search_hcpcs as db_search_hcpcs,
 )
+from scraper.hybrid_search import (
+    hybrid_search_icd10 as run_hybrid_search_icd10,
+)
 from scraper.scrubber import (
     normalize_icd10_code,
 )
@@ -254,6 +257,39 @@ def search_icd10(
         "total": total,
         "returned": len(results),
         "results": results,
+    }
+
+
+@mcp.tool()
+def hybrid_search_icd10(
+    query: str,
+    billable_only: bool = False,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """3-signal Hybrid Clinical Search (FTS5 BM25 + Terminology Bridge + Trigram Typo RRF)."""
+    clamped_limit = _clamp_limit(limit, minimum=1, maximum=50)
+    conn = _open_readonly_db()
+    try:
+        payload = run_hybrid_search_icd10(
+            conn,
+            query=query,
+            billable_only=billable_only,
+            limit=clamped_limit,
+        )
+    finally:
+        conn.close()
+
+    return {
+        "query": payload["query"],
+        "normalized_query": payload["normalized_query"],
+        "corrected_terms": payload["corrected_terms"],
+        "expanded_terms": payload["expanded_terms"],
+        "billable_only": payload["billable_only"],
+        "limit": clamped_limit,
+        "total": payload["total"],
+        "returned": len(payload["items"]),
+        "latency_ms": payload["latency_ms"],
+        "items": payload["items"],
     }
 
 

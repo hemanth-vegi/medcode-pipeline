@@ -431,3 +431,42 @@ def test_search_icd10_includes_excludes_fields(seeded_db: Path) -> None:
     resp = client.get("/v1/icd10/search?q=plantar+fasciitis&billable_only=true")
     assert resp.status_code == 200
     assert resp.json()["results"][0]["excludes1"] == "Dupuytren (M72.0)"
+
+
+def test_hybrid_search_endpoint_and_stage5_scrubber_fields(seeded_db: Path) -> None:
+    client = TestClient(app)
+
+    # Lay-symptom bridge ("heel pain" -> "plantar fasciitis" -> M67.A*)
+    heel = client.get("/v1/icd10/hybrid-search?q=heel+pain&billable_only=true&limit=5")
+    assert heel.status_code == 200
+    heel_body = heel.json()
+    assert "plantar fasciitis" in heel_body["expanded_terms"]
+    assert heel_body["items"][0]["code"] == "M67.A02"
+    assert heel_body["items"][0]["billable"] is True
+    assert "terminology_bridge" in heel_body["items"][0]["match_reasons"]
+
+    # Typo recovery ("fasciits" -> "fasciitis" -> M67.A*)
+    typo = client.get("/v1/icd10/hybrid-search?q=fasciits&limit=5")
+    assert typo.status_code == 200
+    typo_body = typo.json()
+    assert "fasciitis" in typo_body["corrected_terms"]
+    assert any(item["code"].startswith("M67.A") for item in typo_body["items"])
+    assert "trigram_typo_recovery" in typo_body["items"][0]["match_reasons"]
+
+    # Stage 5 claim scrubber response includes denial risk and deleted-code replacements
+    scrub = client.post(
+        "/v1/claims/scrub",
+        json={"icd10_codes": ["M72.2"], "hcpcs_codes": []},
+    )
+    assert scrub.status_code == 200
+    s_body = scrub.json()
+    assert s_body["claim_status"] == "FAIL"
+    assert s_body["denial_risk_score"] >= 50
+    assert s_body["denial_risk_level"] in {"HIGH", "CRITICAL"}
+    assert s_body["icd10_results"][0]["suggested_replacements"][0]["code"] == "M67.A02"
+
+    # Web UI serves Stage 5 Hybrid Search and Denial Risk controls
+    ui = client.get("/")
+    assert ui.status_code == 200
+    assert "Hybrid Clinical Search (RRF)" in ui.text
+    assert "Denial Risk" in ui.text

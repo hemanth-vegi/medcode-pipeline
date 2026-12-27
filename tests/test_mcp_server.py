@@ -23,6 +23,7 @@ EXPECTED_TOOLS = frozenset(
     {
         "lookup_icd10",
         "search_icd10",
+        "hybrid_search_icd10",
         "scrub_claim",
         "lookup_hcpcs",
         "search_hcpcs",
@@ -354,12 +355,43 @@ async def test_scrub_claim_detects_excludes1_header_and_deleted(
 
     assert result["claim_status"] == "FAIL"
     assert result["error_count"] >= 3
+    assert result["denial_risk_score"] >= 80
+    assert result["denial_risk_level"] == "CRITICAL"
     issue_rules = {(issue["rule"], issue["code"]) for issue in result["issues"]}
     assert ("EXCLUDES1_CONFLICT", "B20 / Z21") in issue_rules
     assert ("NON_BILLABLE_HEADER", "Z20") in issue_rules
     assert ("DELETED_FY2027", "M72.2") in issue_rules
+    m72_entry = next(r for r in result["icd10_results"] if r["normalized_code"] == "M72.2")
+    assert m72_entry["suggested_replacements"][0]["code"] == "M67.A02"
     assert any(c["code_a"] == "B20" and c["code_b"] == "Z21" for c in result["conflicts"])
     assert result["hcpcs_results"][0]["valid"] is True
+
+
+@pytest.mark.anyio
+async def test_hybrid_search_icd10_tool_in_memory(
+    seeded_mcp_env: dict[str, Path],
+) -> None:
+    async with Client(mcp, raise_exceptions=True) as client:
+        lay = _parse_tool_json(
+            await client.call_tool(
+                "hybrid_search_icd10",
+                {"query": "heel pain", "billable_only": True, "limit": 10},
+            )
+        )
+        typo = _parse_tool_json(
+            await client.call_tool(
+                "hybrid_search_icd10",
+                {"query": "fasciits", "billable_only": False, "limit": 999},
+            )
+        )
+
+    assert "plantar fasciitis" in lay["expanded_terms"]
+    assert lay["items"][0]["code"] == "M67.A02"
+    assert lay["items"][0]["billable"] is True
+
+    assert typo["limit"] == 50
+    assert "fasciitis" in typo["corrected_terms"]
+    assert any(item["code"] == "M67.A02" for item in typo["items"])
 
 
 @pytest.mark.anyio

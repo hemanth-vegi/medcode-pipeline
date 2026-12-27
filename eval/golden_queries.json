@@ -1,0 +1,281 @@
+{
+  "version": "1.0.0",
+  "description": "Stage 5 golden search queries (30) and clinical claim rule cases (10) for medcode-pipeline.",
+  "queries": [
+    {
+      "id": "Q01",
+      "category": "exact_clinical",
+      "query": "type 2 diabetes mellitus",
+      "expected_prefixes": ["E11"]
+    },
+    {
+      "id": "Q02",
+      "category": "exact_clinical",
+      "query": "essential hypertension",
+      "expected_prefixes": ["I10"]
+    },
+    {
+      "id": "Q03",
+      "category": "exact_clinical",
+      "query": "acute myocardial infarction",
+      "expected_prefixes": ["I21"]
+    },
+    {
+      "id": "Q04",
+      "category": "exact_clinical",
+      "query": "pulmonary embolism",
+      "expected_prefixes": ["I26"]
+    },
+    {
+      "id": "Q05",
+      "category": "exact_clinical",
+      "query": "iron deficiency anemia",
+      "expected_prefixes": ["D50"]
+    },
+    {
+      "id": "Q06",
+      "category": "exact_clinical",
+      "query": "urinary tract infection",
+      "expected_prefixes": ["N39.0"]
+    },
+    {
+      "id": "Q07",
+      "category": "exact_clinical",
+      "query": "migraine",
+      "expected_prefixes": ["G43"]
+    },
+    {
+      "id": "Q08",
+      "category": "lay_symptom",
+      "query": "high blood sugar",
+      "expected_prefixes": ["E11"]
+    },
+    {
+      "id": "Q09",
+      "category": "lay_symptom",
+      "query": "heel pain",
+      "expected_prefixes": ["M67.A"]
+    },
+    {
+      "id": "Q10",
+      "category": "lay_symptom",
+      "query": "heart attack",
+      "expected_prefixes": ["I21"]
+    },
+    {
+      "id": "Q11",
+      "category": "lay_symptom",
+      "query": "high blood pressure",
+      "expected_prefixes": ["I10"]
+    },
+    {
+      "id": "Q12",
+      "category": "lay_symptom",
+      "query": "low iron",
+      "expected_prefixes": ["D50"]
+    },
+    {
+      "id": "Q13",
+      "category": "lay_symptom",
+      "query": "shortness of breath",
+      "expected_prefixes": ["R06.0"]
+    },
+    {
+      "id": "Q14",
+      "category": "lay_symptom",
+      "query": "kidney stone",
+      "expected_prefixes": ["N20"]
+    },
+    {
+      "id": "Q15",
+      "category": "lay_symptom",
+      "query": "pink eye",
+      "expected_prefixes": ["H10"]
+    },
+    {
+      "id": "Q16",
+      "category": "lay_symptom",
+      "query": "strep throat",
+      "expected_prefixes": ["J02.0"]
+    },
+    {
+      "id": "Q17",
+      "category": "lay_symptom",
+      "query": "blood clot in lung",
+      "expected_prefixes": ["I26"]
+    },
+    {
+      "id": "Q18",
+      "category": "typo_recovery",
+      "query": "diabetis",
+      "expected_prefixes": ["E11", "E10"]
+    },
+    {
+      "id": "Q19",
+      "category": "typo_recovery",
+      "query": "fasciits",
+      "expected_prefixes": ["M67.A"]
+    },
+    {
+      "id": "Q20",
+      "category": "typo_recovery",
+      "query": "hipertension",
+      "expected_prefixes": ["I10"]
+    },
+    {
+      "id": "Q21",
+      "category": "typo_recovery",
+      "query": "pnumonia",
+      "expected_prefixes": ["J18", "J12", "J15"]
+    },
+    {
+      "id": "Q22",
+      "category": "typo_recovery",
+      "query": "astma",
+      "expected_prefixes": ["J45"]
+    },
+    {
+      "id": "Q23",
+      "category": "typo_recovery",
+      "query": "bronchitus",
+      "expected_prefixes": ["J20", "J40", "J41", "J42"]
+    },
+    {
+      "id": "Q24",
+      "category": "typo_recovery",
+      "query": "hipothyroidism",
+      "expected_prefixes": ["E03"]
+    },
+    {
+      "id": "Q25",
+      "category": "fy2027_new",
+      "query": "plantar fasciitis",
+      "expected_prefixes": ["M67.A"]
+    },
+    {
+      "id": "Q26",
+      "category": "fy2027_new",
+      "query": "brugada syndrome",
+      "expected_prefixes": ["I49.81"]
+    },
+    {
+      "id": "Q27",
+      "category": "fy2027_new",
+      "query": "vexas syndrome",
+      "expected_prefixes": ["M04.3"]
+    },
+    {
+      "id": "Q28",
+      "category": "fy2027_new",
+      "query": "odontogenic sinusitis",
+      "expected_prefixes": ["J34.83"]
+    },
+    {
+      "id": "Q29",
+      "category": "fy2027_new",
+      "query": "post bariatric hypoglycemia",
+      "expected_prefixes": ["E89.830"]
+    },
+    {
+      "id": "Q30",
+      "category": "fy2027_new",
+      "query": "SCN2A neurodevelopmental",
+      "expected_prefixes": ["QA0.01"]
+    }
+  ],
+  "claims": [
+    {
+      "id": "CLM-EVAL-01",
+      "description": "Excludes1 mutual-exclusion conflict (HIV disease B20 vs asymptomatic HIV Z21)",
+      "icd10_codes": ["B20", "Z21"],
+      "hcpcs_codes": ["G0432"],
+      "expected_status": "FAIL",
+      "expected_rules": ["EXCLUDES1_CONFLICT"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "CLM-EVAL-02",
+      "description": "Excludes2 distinct-condition documentation note (streptococcal vs chronic pharyngitis)",
+      "icd10_codes": ["J02.0", "J31.2"],
+      "hcpcs_codes": [],
+      "expected_status": "PASS",
+      "expected_rules": ["EXCLUDES2_NOTE"],
+      "forbidden_rules": ["EXCLUDES1_CONFLICT"]
+    },
+    {
+      "id": "CLM-EVAL-03",
+      "description": "Code First sequencing violation (manifestation dementia F02.80 placed before etiology G30.9)",
+      "icd10_codes": ["F02.80", "G30.9"],
+      "hcpcs_codes": [],
+      "expected_status": "FAIL",
+      "expected_rules": ["CODE_FIRST_VIOLATION"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "CLM-EVAL-04",
+      "description": "Code First valid ordered pair (etiology Alzheimer G30.9 sequenced before manifestation F02.80)",
+      "icd10_codes": ["G30.9", "F02.80"],
+      "hcpcs_codes": [],
+      "expected_status": "PASS",
+      "expected_rules": [],
+      "forbidden_rules": ["CODE_FIRST_VIOLATION"]
+    },
+    {
+      "id": "CLM-EVAL-05",
+      "description": "Code First sequencing violation (anemia in CKD D63.1 missing preceding CKD N18.- code)",
+      "icd10_codes": ["I10", "D63.1"],
+      "hcpcs_codes": [],
+      "expected_status": "FAIL",
+      "expected_rules": ["CODE_FIRST_VIOLATION"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "CLM-EVAL-06",
+      "description": "Use Additional Code warning (diabetic CKD E11.22 without CKD stage N18.1-N18.6)",
+      "icd10_codes": ["E11.22"],
+      "hcpcs_codes": [],
+      "expected_status": "PASS",
+      "expected_rules": ["USE_ADDITIONAL_CODE_MISSING"],
+      "forbidden_rules": ["CODE_FIRST_VIOLATION"]
+    },
+    {
+      "id": "CLM-EVAL-07",
+      "description": "Deleted FY 2027 code M72.2 with top M67.A plantar fasciitis replacement suggestions",
+      "icd10_codes": ["M72.2"],
+      "hcpcs_codes": [],
+      "expected_status": "FAIL",
+      "expected_rules": ["DELETED_FY2027"],
+      "forbidden_rules": [],
+      "expected_replacement_prefix": "M67.A"
+    },
+    {
+      "id": "CLM-EVAL-08",
+      "description": "Non-billable header category code Z20",
+      "icd10_codes": ["Z20"],
+      "hcpcs_codes": [],
+      "expected_status": "FAIL",
+      "expected_rules": ["NON_BILLABLE_HEADER"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "CLM-EVAL-09",
+      "description": "Duplicate normalized ICD-10 and HCPCS codes on same claim",
+      "icd10_codes": ["M67.A02", "m67a02"],
+      "hcpcs_codes": ["K0001", "k0001"],
+      "expected_status": "PASS",
+      "expected_rules": ["DUPLICATE_CODE"],
+      "forbidden_rules": [],
+      "min_warnings": 2
+    },
+    {
+      "id": "CLM-EVAL-10",
+      "description": "Clean PASS claim with FY 2027 Chapter 17 QA0.0101, M67.A02, and HCPCS K0001",
+      "icd10_codes": ["QA0.0101", "M67.A02"],
+      "hcpcs_codes": ["K0001"],
+      "expected_status": "PASS",
+      "expected_rules": [],
+      "forbidden_rules": ["EXCLUDES1_CONFLICT", "CODE_FIRST_VIOLATION", "DELETED_FY2027"],
+      "max_denial_risk_score": 0
+    }
+  ]
+}

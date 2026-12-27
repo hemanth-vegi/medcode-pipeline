@@ -138,6 +138,7 @@ jobs:
               [
                   ("B20", "B20", 1, "HIV disease", "Human immunodeficiency virus [HIV] disease", "", "", "", "asymptomatic HIV (Z21)", "", "", "", ts),
                   ("Z21", "Z21", 1, "Asymptomatic HIV", "Asymptomatic HIV infection status", "", "", "", "HIV disease (B20)", "", "", "", ts),
+                  ("E11.9", "E119", 1, "Type 2 diabetes", "Type 2 diabetes mellitus without complications", "", "", "", "", "", "", "", ts),
               ],
           )
           conn.execute("INSERT INTO hcpcs_billing VALUES ('G0432', 'Eia hiv-1/hiv-2 screen', ?)", (ts,))
@@ -183,6 +184,12 @@ jobs:
           assert scrub["claim_status"] == "FAIL", scrub
           assert any(c["rule"] == "EXCLUDES1_CONFLICT" for c in scrub["conflicts"]), scrub
 
+          hybrid_resp = urllib.request.urlopen("http://127.0.0.1:8000/v1/icd10/hybrid-search?q=diabetis", timeout=5)
+          assert hybrid_resp.status == 200, hybrid_resp.status
+          hybrid_body = json.loads(hybrid_resp.read())
+          assert "diabetes" in hybrid_body["corrected_terms"], hybrid_body
+          assert hybrid_body["items"][0]["code"] == "E11.9", hybrid_body
+
           metrics_resp = urllib.request.urlopen("http://127.0.0.1:8000/metrics", timeout=5)
           assert metrics_resp.status == 200, metrics_resp.status
           metrics_text = metrics_resp.read().decode("utf-8")
@@ -190,10 +197,12 @@ jobs:
               "medcode_http_requests_total",
               "medcode_claims_scrubbed_total",
               "medcode_excludes1_conflicts_total",
+              "medcode_hybrid_search_duration_seconds",
+              "medcode_code_first_violations_total",
           ):
               assert metric_name in metrics_text, f"Missing metric {metric_name}"
 
-          print("Docker smoke test PASSED:", scrub["claim_status"], len(scrub["conflicts"]), "conflict(s), /metrics OK")
+          print("Docker smoke test PASSED:", scrub["claim_status"], len(scrub["conflicts"]), "conflict(s), hybrid-search & /metrics OK")
           EOF
 
       - name: Show container logs on failure

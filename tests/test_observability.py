@@ -148,7 +148,9 @@ def test_metrics_endpoint_exposes_all_custom_families(obs_db: Path, tmp_path: Pa
         "medcode_http_request_duration_seconds",
         "medcode_claims_scrubbed_total",
         "medcode_excludes1_conflicts_total",
+        "medcode_code_first_violations_total",
         "medcode_fts_search_duration_seconds",
+        "medcode_hybrid_search_duration_seconds",
         "medcode_dataset_rows",
         "medcode_data_health_score",
         "medcode_dataset_freshness_timestamp_seconds",
@@ -321,3 +323,56 @@ def test_observability_configs_and_dashboard_valid() -> None:
     assert "profiles" not in services["medcode-api"]
     assert services["prometheus"]["profiles"] == ["observability"]
     assert services["grafana"]["profiles"] == ["observability"]
+
+
+def test_hybrid_search_and_code_first_violation_metrics(obs_db: Path) -> None:
+    conn = get_connection(obs_db)
+    try:
+        upsert_fy2027_rules(
+            conn,
+            [
+                {
+                    "code": "G30.9",
+                    "code_nodot": "G309",
+                    "is_billable": 1,
+                    "short_description": "Alzheimer's disease",
+                    "long_description": "Alzheimer's disease, unspecified",
+                    "chapter_desc": "Nervous",
+                    "fetched_at": "2026-12-27T00:00:00Z",
+                },
+                {
+                    "code": "F02.80",
+                    "code_nodot": "F0280",
+                    "is_billable": 1,
+                    "short_description": "Dementia in other diseases",
+                    "long_description": "Dementia in other diseases classified elsewhere",
+                    "chapter_desc": "Mental",
+                    "code_first": "Alzheimer's disease (G30.-)",
+                    "fetched_at": "2026-12-27T00:00:00Z",
+                },
+            ],
+        )
+        rebuild_fy2027_fts_index(conn)
+    finally:
+        conn.close()
+
+    client = TestClient(app)
+    before_hybrid = _metric_value("medcode_hybrid_search_duration_seconds_count")
+    before_cf = _metric_value("medcode_code_first_violations_total")
+
+    hyb_resp = client.get("/v1/icd10/hybrid-search?q=fasciits")
+    assert hyb_resp.status_code == 200
+    assert _HEX_32_RE.fullmatch(hyb_resp.headers.get("x-trace-id", ""))
+
+    cf_resp = client.post("/v1/claims/scrub", json={"icd10_codes": ["F02.80", "G30.9"]})
+    assert cf_resp.status_code == 200
+    assert cf_resp.json()["claim_status"] == "FAIL"
+
+    assert _metric_value("medcode_hybrid_search_duration_seconds_count") == before_hybrid + 1.0
+    assert _metric_value("medcode_code_first_violations_total") == before_cf + 1.0
+
+    dashboard_text = (
+        _REPO_ROOT / "observability" / "grafana" / "dashboards" / "medcode-overview.json"
+    ).read_text(encoding="utf-8")
+    assert "medcode_hybrid_search_duration_seconds_bucket" in dashboard_text
+    assert "medcode_code_first_violations_total" in dashboard_text

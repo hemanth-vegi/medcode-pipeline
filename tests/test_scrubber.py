@@ -13,8 +13,10 @@ from scraper.db import (
     upsert_hcpcs_records,
 )
 from scraper.scrubber import (
+    compute_denial_risk,
     normalize_icd10_code,
     parse_excludes1_patterns,
+    parse_rule_code_patterns,
     scrub_claim,
     scrub_csv_file,
     scrub_csv_rows,
@@ -310,5 +312,165 @@ def test_scrub_csv_rows_and_file(tmp_path: Path) -> None:
         assert "NON_BILLABLE_HEADER" in parsed[0]["issue_summary"]
         assert "DELETED_FY2027" in parsed[1]["issue_summary"]
         assert parsed[2]["claim_status"] == "PASS"
+        assert parsed[2]["warning_count"] == "0"
+        assert parsed[2]["denial_risk_score"] == "0"
+        assert parsed[2]["denial_risk_level"] == "LOW"
+    finally:
+        conn.close()
+
+
+def test_rules_engine_v2_sequencing_excludes2_duplicates_replacements_and_risk(
+    tmp_path: Path,
+) -> None:
+    # Verify rule pattern parser handles alphanumeric O00-O9A ranges and ignores (HIV)/(NOS)/(NEC)
+    pats = parse_rule_code_patterns(
+        "pregnancy (O00-O9A) | clostridioides (A04.7-) | [HIV] (HIV) | (NOS) | (NEC)"
+    )
+    assert {p["raw"] for p in pats} == {"O00-O9A", "A04.7-"}
+
+    db_path = _seed_scrubber_db(tmp_path / "scrub_v2.db")
+    conn = get_connection(db_path)
+    try:
+        ts = "2026-12-27T00:00:00Z"
+        upsert_fy2027_rules(
+            conn,
+            [
+                {
+                    "code": "G30.9",
+                    "code_nodot": "G309",
+                    "is_billable": 1,
+                    "short_description": "Alzheimer's disease, unspecified",
+                    "long_description": "Alzheimer's disease, unspecified",
+                    "fetched_at": ts,
+                },
+                {
+                    "code": "F02.80",
+                    "code_nodot": "F0280",
+                    "is_billable": 1,
+                    "short_description": "Dementia in other diseases",
+                    "long_description": "Dementia in other diseases classified elsewhere",
+                    "code_first": (
+                        "the underlying physiological condition, such as: | Alzheimer's (G30.-)"
+                    ),
+                    "fetched_at": ts,
+                },
+                {
+                    "code": "I32",
+                    "code_nodot": "I32",
+                    "is_billable": 1,
+                    "short_description": "Pericarditis in diseases classified elsewhere",
+                    "long_description": "Pericarditis in diseases classified elsewhere",
+                    "code_first": "underlying disease",
+                    "fetched_at": ts,
+                },
+                {
+                    "code": "E11.22",
+                    "code_nodot": "E1122",
+                    "is_billable": 1,
+                    "short_description": "Type 2 diabetes w diabetic CKD",
+                    "long_description": (
+                        "Type 2 diabetes mellitus with diabetic chronic kidney disease"
+                    ),
+                    "use_additional_code": "code to identify stage of CKD (N18.1-N18.6)",
+                    "fetched_at": ts,
+                },
+                {
+                    "code": "N18.4",
+                    "code_nodot": "N184",
+                    "is_billable": 1,
+                    "short_description": "Chronic kidney disease, stage 4",
+                    "long_description": "Chronic kidney disease, stage 4 (severe)",
+                    "code_first": "any associated diabetic CKD (E11.22)",
+                    "fetched_at": ts,
+                },
+                {
+                    "code": "Z22.9",
+                    "code_nodot": "Z229",
+                    "is_billable": 1,
+                    "short_description": "Carrier of infectious disease, unspecified",
+                    "long_description": "Carrier of infectious disease, unspecified",
+                    "fetched_at": ts,
+                },
+            ],
+        )
+        upsert_fy2027_changes(
+            conn,
+            [
+                {
+                    "code": "M67.A02",
+                    "change_type": "ADDED",
+                    "description": "Plantar fasciitis, left foot",
+                    "section_context": "[Billable] Ch 13",
+                    "fetched_at": ts,
+                }
+            ],
+        )
+
+        # 1. Code First violation when manifestation placed at index 0
+        cf_fail = scrub_claim(conn, ["F02.80", "G30.9"])
+        assert cf_fail["claim_status"] == "FAIL"
+        assert any(i["rule"] == "CODE_FIRST_VIOLATION" for i in cf_fail["issues"])
+        assert cf_fail["denial_risk_score"] == 30
+        assert cf_fail["denial_risk_level"] == "MEDIUM"
+
+        # 2. Code First valid ordered pair when etiology precedes manifestation
+        cf_ok = scrub_claim(conn, ["G30.9", "F02.80"])
+        assert cf_ok["claim_status"] == "PASS"
+        assert cf_ok["error_count"] == 0
+        assert cf_ok["denial_risk_score"] == 0
+        assert cf_ok["denial_risk_level"] == "LOW"
+
+        # 3. Prose-only code_first emits INFO note rather than false ERROR
+        prose_cf = scrub_claim(conn, ["I32"])
+        assert prose_cf["claim_status"] == "PASS"
+        assert prose_cf["error_count"] == 0
+        assert prose_cf["info_count"] == 1
+        assert prose_cf["issues"][0]["rule"] == "CODE_FIRST_NOTE"
+        assert prose_cf["issues"][0]["severity"] == "INFO"
+
+        # 4. Use Additional Code warning vs satisfied pair
+        uac_warn = scrub_claim(conn, ["E11.22"])
+        assert uac_warn["claim_status"] == "PASS"
+        assert uac_warn["warning_count"] == 1
+        assert uac_warn["issues"][0]["rule"] == "USE_ADDITIONAL_CODE_MISSING"
+        assert uac_warn["denial_risk_score"] == 10
+        assert uac_warn["denial_risk_level"] == "LOW"
+
+        uac_ok = scrub_claim(conn, ["E11.22", "N18.4"])
+        assert uac_ok["claim_status"] == "PASS"
+        assert uac_ok["warning_count"] == 0
+
+        # 5. Excludes2 emits INFO note
+        ex2 = scrub_claim(conn, ["B20", "Z22.9"])
+        assert ex2["claim_status"] == "PASS"
+        assert ex2["info_count"] == 1
+        assert ex2["issues"][0]["rule"] == "EXCLUDES2_NOTE"
+
+        # 6. Duplicate ICD-10 and HCPCS codes emit WARNING
+        dups = scrub_claim(conn, ["M67.A02", "m67a02"], ["K0001", "k0001"])
+        assert dups["claim_status"] == "PASS"
+        assert dups["warning_count"] == 2
+        assert [i["rule"] for i in dups["issues"]] == ["DUPLICATE_CODE", "DUPLICATE_CODE"]
+        assert dups["denial_risk_score"] == 20
+        assert dups["denial_risk_level"] == "MEDIUM"
+
+        # 7. Deleted FY 2027 code M72.2 attaches suggested_replacements
+        del_m72 = scrub_claim(conn, ["M72.2"])
+        del_issue = next(i for i in del_m72["issues"] if i["rule"] == "DELETED_FY2027")
+        assert del_issue["suggested_replacements"]
+        assert del_issue["suggested_replacements"][0]["code"] == "M67.A02"
+        assert del_m72["icd10_results"][0]["suggested_replacements"][0]["code"] == "M67.A02"
+
+        # 8. Risk score capping at 100 (CRITICAL)
+        capped_score, capped_level = compute_denial_risk(
+            [
+                {"rule": "EXCLUDES1_CONFLICT", "severity": "ERROR"},
+                {"rule": "DELETED_FY2027", "severity": "ERROR"},
+                {"rule": "UNKNOWN_CODE", "severity": "ERROR"},
+                {"rule": "CODE_FIRST_VIOLATION", "severity": "ERROR"},
+            ]
+        )
+        assert capped_score == 100
+        assert capped_level == "CRITICAL"
     finally:
         conn.close()

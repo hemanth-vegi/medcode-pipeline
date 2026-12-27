@@ -194,6 +194,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Output path for the audited claims CSV produced by --scrub-csv.",
     )
+    parser.add_argument(
+        "--eval",
+        action="store_true",
+        help=(
+            "Run the Stage 5 quantitative evaluation benchmark (Baseline FTS5 vs. "
+            "3-Signal Hybrid RRF + 10 clinical claim cases) against --db-path."
+        ),
+    )
+    parser.add_argument(
+        "--eval-out",
+        type=Path,
+        default=None,
+        help="Optional JSON output path for the --eval benchmark report.",
+    )
     return parser
 
 
@@ -217,6 +231,28 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--max-row-drop-pct must be between 0.0 and 100.0.")
     if args.atomic_sync and args.rollback_db:
         parser.error("--atomic-sync and --rollback-db cannot be used together.")
+
+    if args.eval:
+        from eval.benchmark import format_benchmark_report, run_evaluation_benchmark
+
+        if not args.db_path.exists():
+            logger.error("Evaluation database not found at %s", args.db_path)
+            return 1
+        eval_conn = sqlite3.connect(f"file:{args.db_path.as_posix()}?mode=ro", uri=True)
+        eval_conn.row_factory = sqlite3.Row
+        try:
+            report = run_evaluation_benchmark(
+                eval_conn,
+                output_json_path=args.eval_out,
+                enforce_assertions=True,
+            )
+            print(format_benchmark_report(report))
+        except AssertionError as exc:
+            logger.error("Evaluation benchmark assertion failed: %s", exc)
+            return 1
+        finally:
+            eval_conn.close()
+        return 0
 
     if args.rollback_db:
         try:
